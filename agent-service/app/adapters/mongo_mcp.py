@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from typing import Any
 
@@ -29,14 +30,13 @@ def _database_name() -> str:
 
 
 def _server_params() -> StdioServerParameters:
+    env = {**os.environ}
+    if settings.mongodb_uri:
+        env["MDB_MCP_CONNECTION_STRING"] = settings.mongodb_uri
     return StdioServerParameters(
         command="npx",
-        args=[
-            "-y",
-            "mongodb-mcp-server",
-            "--connectionString",
-            settings.mongodb_uri,
-        ],
+        args=["-y", "mongodb-mcp-server"],
+        env=env,
     )
 
 

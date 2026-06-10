@@ -65,8 +65,10 @@ def health(refresh_mcp: bool = False) -> dict[str, Any]:
         "ok": mongo_ok,
         "mcp": mcp_status(),
         "model": model,
+        "agent_framework": "google-adk" if settings.use_adk else "keyword-router",
         "demo_fallback": settings.use_demo_fallback,
         "use_mcp": settings.use_mcp,
+        "use_adk": settings.use_adk,
     }
 
 
@@ -155,6 +157,46 @@ def activity(limit: int = 50) -> dict[str, Any]:
 @app.get("/api/users")
 def list_users() -> dict[str, Any]:
     return {"users": get_memory().list_users()}
+
+
+@app.get("/api/agents")
+def list_agents() -> dict[str, Any]:
+    """Agent roster — per-user ADK Pods + Company Brain + Workers."""
+    memory = get_memory()
+    users = memory.list_users()
+    pods = [
+        {
+            "id": f"pod_{u['id']}",
+            "name": f"{u['name']}'s Agent Pod",
+            "type": "LlmAgent",
+            "framework": "google-adk" if settings.use_adk else "simulated",
+            "model": settings.gemini_flash_model,
+            "user_id": u["id"],
+            "role": u.get("role"),
+        }
+        for u in users
+    ]
+    return {
+        "framework": "google-adk" if settings.use_adk else "keyword-router",
+        "agents": [
+            *pods,
+            {
+                "id": "company_brain",
+                "name": "Company Brain",
+                "type": "LlmAgent",
+                "framework": "google-adk" if settings.use_adk else "google-genai",
+                "model": settings.gemini_pro_model,
+                "tools": ["extract", "answer", "mongodb", "mcp"],
+            },
+            {
+                "id": "blocker_monitor",
+                "name": "Blocker Monitor Worker",
+                "type": "LoopAgent",
+                "framework": "scheduled",
+                "description": "Scans for stale blockers and proposes follow-ups",
+            },
+        ],
+    }
 
 
 @app.post("/api/pod/chat")

@@ -81,10 +81,10 @@ export default function PodChatPage() {
           <div>
             <h1 className="text-2xl font-bold text-balance">Agent Pod</h1>
             <p className="text-sm text-muted-foreground">
-              Talk to your personal agent — it routes to the Company Brain and MongoDB.
+              Your ADK Agent Pod decides when to use private memory, share updates, or ask the Company Brain.
             </p>
           </div>
-          <Badge className="bg-accent text-accent-foreground">Pod → Brain → Atlas</Badge>
+          <Badge className="bg-accent text-accent-foreground">ADK Pod → Brain → Atlas</Badge>
         </div>
 
         {users.length > 0 && (
@@ -141,7 +141,7 @@ export default function PodChatPage() {
                 Pod
               </div>
               <div className="rounded-2xl rounded-tl-md border border-border bg-muted px-4 py-2.5 text-sm text-muted-foreground">
-                Routing to Company Brain…
+                Agent deciding…
               </div>
             </div>
           )}

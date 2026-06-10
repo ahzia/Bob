@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from app.config import settings
 from app.core.agent_memory import (
     load_private_context,
     remember_conversation_turn,
@@ -80,6 +81,46 @@ def classify_intent(message: str, user: dict[str, Any]) -> Intent:
 
 
 def handle_pod_message(
+    memory: MemoryStore,
+    reasoning: ReasoningProvider,
+    *,
+    user_id: str,
+    message: str,
+    emit: EmitCallback | None = None,
+) -> dict[str, Any]:
+    if settings.use_adk:
+        try:
+            from app.adapters.adk_runtime import run_pod_agent
+
+            return run_pod_agent(
+                memory,
+                reasoning,
+                user_id=user_id,
+                message=message,
+                emit=emit,
+            )
+        except Exception as exc:
+            if emit:
+                user = memory.get_user(user_id)
+                emit(
+                    ActivityEvent(
+                        type="pod_fallback",
+                        message=f"ADK failed, using keyword router: {exc}",
+                        actor=user["name"] if user else "Pod",
+                        metadata={"error": str(exc)},
+                    )
+                )
+
+    return _handle_pod_message_legacy(
+        memory,
+        reasoning,
+        user_id=user_id,
+        message=message,
+        emit=emit,
+    )
+
+
+def _handle_pod_message_legacy(
     memory: MemoryStore,
     reasoning: ReasoningProvider,
     *,

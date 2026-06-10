@@ -57,7 +57,7 @@ def ingest_update(
             )
         )
 
-    stored = memory.save_extraction(update_id, user_id, None, extraction)
+    stored = memory.save_extraction(update_id, user_id, None, extraction, raw_text=text)
 
     if emit and stored.get("blockers", 0):
         emit(

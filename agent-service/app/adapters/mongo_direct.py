@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -103,6 +104,29 @@ class MongoMemoryStore:
         doc = self._projects().find_one({"name": {"$regex": name, "$options": "i"}})
         return doc["_id"] if doc else None
 
+    def _resolve_blockers_for_completion(
+        self,
+        owner_id: ObjectId,
+        project_id: ObjectId | None,
+        task_title: str,
+        now: datetime,
+    ) -> int:
+        """Resolve open blockers when a task is marked done (e.g. Sara finished specs)."""
+        query: dict[str, Any] = {
+            "status": "open",
+            "$or": [
+                {"blocking_user_id": owner_id},
+                {"blocked_user_id": owner_id},
+            ],
+        }
+        if project_id:
+            query["project_id"] = project_id
+        result = self._blockers().update_many(
+            query,
+            {"$set": {"status": "resolved", "updated_at": now, "resolved_at": now}},
+        )
+        return result.modified_count
+
     def create_work_update(self, doc: dict[str, Any]) -> str:
         now = _now()
         payload = {
@@ -115,16 +139,39 @@ class MongoMemoryStore:
         result = self._updates().insert_one(payload)
         return str(result.inserted_id)
 
+    def _completion_signals(self, raw_text: str) -> bool:
+        lower = raw_text.lower()
+        return any(
+            s in lower
+            for s in (
+                "finished",
+                "completed",
+                "done with",
+                "shipped",
+                "just finished",
+                "wrapped up",
+                "finalized",
+            )
+        )
+
     def save_extraction(
         self,
         update_id: str,
         user_id: str,
         project_id: str | None,
         extraction: ExtractionResult,
+        raw_text: str = "",
     ) -> dict[str, int]:
         now = _now()
         uid = _oid(user_id)
-        counts = {"tasks": 0, "blockers": 0, "dependencies": 0, "graph_edges": 0}
+        counts = {
+            "tasks": 0,
+            "tasks_updated": 0,
+            "blockers": 0,
+            "blockers_resolved": 0,
+            "dependencies": 0,
+            "graph_edges": 0,
+        }
 
         inferred_project = project_id or None
         if not inferred_project and extraction.tasks:
@@ -145,39 +192,88 @@ class MongoMemoryStore:
             },
         )
 
+        completion = self._completion_signals(raw_text)
         task_ids: dict[str, ObjectId] = {}
         for task in extraction.tasks:
+            status = "done" if completion else task.status
             pid = self._resolve_project_by_name(task.project) or (
                 _oid(inferred_project_id) if inferred_project_id else None
             )
-            doc = {
-                "title": task.title,
-                "description": extraction.summary,
-                "owner_id": uid,
-                "project_id": pid,
-                "status": task.status,
-                "deadline": None,
-                "source_update_id": _oid(update_id),
-                "source": "gemini_extraction",
-                "confidence": 0.9,
-                "created_at": now,
-                "updated_at": now,
-            }
-            inserted = self._tasks().insert_one(doc)
-            task_ids[task.title] = inserted.inserted_id
-            counts["tasks"] += 1
-            self._graph().insert_one(
+            existing = self._tasks().find_one(
                 {
-                    "from": {"type": "person", "id": uid},
-                    "to": {"type": "task", "id": inserted.inserted_id},
-                    "relationship": "works_on",
-                    "confidence": 0.9,
+                    "owner_id": uid,
+                    "title": {"$regex": f"^{re.escape(task.title)}$", "$options": "i"},
+                    "status": {"$in": ["todo", "in_progress", "blocked"]},
+                }
+            )
+            if existing:
+                self._tasks().update_one(
+                    {"_id": existing["_id"]},
+                    {
+                        "$set": {
+                            "status": status,
+                            "description": extraction.summary,
+                            "project_id": pid or existing.get("project_id"),
+                            "source_update_id": _oid(update_id),
+                            "updated_at": now,
+                        }
+                    },
+                )
+                task_ids[task.title] = existing["_id"]
+                counts["tasks_updated"] += 1
+                if status == "done":
+                    resolved = self._resolve_blockers_for_completion(uid, pid, task.title, now)
+                    counts["blockers_resolved"] += resolved
+            else:
+                doc = {
+                    "title": task.title,
+                    "description": extraction.summary,
+                    "owner_id": uid,
+                    "project_id": pid,
+                    "status": status,
+                    "deadline": None,
+                    "source_update_id": _oid(update_id),
                     "source": "gemini_extraction",
+                    "confidence": 0.9,
                     "created_at": now,
                     "updated_at": now,
                 }
+                inserted = self._tasks().insert_one(doc)
+                task_ids[task.title] = inserted.inserted_id
+                counts["tasks"] += 1
+                self._graph().insert_one(
+                    {
+                        "from": {"type": "person", "id": uid},
+                        "to": {"type": "task", "id": inserted.inserted_id},
+                        "relationship": "works_on",
+                        "confidence": 0.9,
+                        "source": "gemini_extraction",
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                )
+                counts["graph_edges"] += 1
+                if status == "done":
+                    resolved = self._resolve_blockers_for_completion(uid, pid, task.title, now)
+                    counts["blockers_resolved"] += resolved
+
+        if completion and not extraction.tasks:
+            resolved = self._resolve_blockers_for_completion(uid, None, "", now)
+            counts["blockers_resolved"] += resolved
+            open_tasks = list(
+                self._tasks().find(
+                    {
+                        "owner_id": uid,
+                        "status": {"$in": ["todo", "in_progress", "blocked"]},
+                    }
+                )
             )
-            counts["graph_edges"] += 1
+            for doc in open_tasks[:1]:
+                self._tasks().update_one(
+                    {"_id": doc["_id"]},
+                    {"$set": {"status": "done", "updated_at": now}},
+                )
+                counts["tasks_updated"] += 1
 
         for blocker in extraction.blockers:
             blocking_id = self._resolve_user_by_name(blocker.blocking_person)
@@ -302,7 +398,10 @@ class MongoMemoryStore:
         people = []
         for u in users:
             uid = u["_id"]
-            task = self._tasks().find_one({"owner_id": uid}, sort=[("updated_at", -1)])
+            task = self._tasks().find_one(
+                {"owner_id": uid, "status": {"$in": ["todo", "in_progress", "blocked"]}},
+                sort=[("updated_at", -1)],
+            )
             blocked = self._blockers().find_one({"blocked_user_id": uid, "status": "open"})
             people.append(
                 {

@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     gemini_pro_model: str = "gemini-2.5-pro"
     use_demo_fallback: bool = False
     use_mcp: bool = True
+    use_adk: bool = True
     cors_origins: str = "http://localhost:3000"
 
     @property

@@ -16,4 +16,6 @@ Rules:
 - tasks[]: {title, status: todo|in_progress|blocked|done, project|null}
 - dependencies[]: {on_person, reason}
 - risks[]: short strings describing downstream impact.
+- COMPLETION: If the employee says they finished/completed/shipped/done with a task, set that task's status to "done" (match title to known work, e.g. "login screen" → "Login Screens").
+- When marking a task done that unblocks others (e.g. design specs delivered), do NOT add new blockers for that completion.
 - If nothing for a key, return [].
