@@ -38,6 +38,7 @@ COLLECTIONS = [
     "agent_memories",
     "findings",
     "activity",
+    "pod_conversations",
 ]
 
 for name in COLLECTIONS:

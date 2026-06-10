@@ -7,7 +7,10 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.core.brain import ask_company_brain
 from app.core.pipeline import ingest_update
+from app.core.pod_agent import handle_pod_message
 from app.core.workers.blocker_monitor import run_blocker_monitor
+from app.core.demo_replay import get_replay_status, start_demo_replay
+from app.adapters.mongo_mcp import check_mcp_connection
 from app.services import emit_activity, get_memory, get_reasoning, mcp_status
 
 app = FastAPI(title="BOB Agent Service", version="0.1.0")
@@ -32,6 +35,11 @@ class AskRequest(BaseModel):
     question: str
 
 
+class PodChatRequest(BaseModel):
+    user_id: str
+    message: str
+
+
 class FollowUpRequest(BaseModel):
     blocker_id: str
     requested_by: str
@@ -48,7 +56,9 @@ class WorkerRequest(BaseModel):
 
 
 @app.get("/health")
-def health() -> dict[str, Any]:
+def health(refresh_mcp: bool = False) -> dict[str, Any]:
+    if refresh_mcp:
+        check_mcp_connection(force=True)
     model = settings.gemini_flash_model
     mongo_ok = bool(settings.mongodb_uri)
     return {
@@ -56,7 +66,23 @@ def health() -> dict[str, Any]:
         "mcp": mcp_status(),
         "model": model,
         "demo_fallback": settings.use_demo_fallback,
+        "use_mcp": settings.use_mcp,
     }
+
+
+@app.post("/api/demo/replay")
+def demo_replay() -> dict[str, Any]:
+    try:
+        return start_demo_replay(get_memory(), get_reasoning(), emit_activity)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@app.get("/api/demo/replay/status")
+def demo_replay_status() -> dict[str, Any]:
+    return get_replay_status()
 
 
 @app.post("/api/updates")
@@ -129,6 +155,46 @@ def activity(limit: int = 50) -> dict[str, Any]:
 @app.get("/api/users")
 def list_users() -> dict[str, Any]:
     return {"users": get_memory().list_users()}
+
+
+@app.post("/api/pod/chat")
+def pod_chat(body: PodChatRequest) -> dict[str, Any]:
+    try:
+        return handle_pod_message(
+            get_memory(),
+            get_reasoning(),
+            user_id=body.user_id,
+            message=body.message,
+            emit=emit_activity,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@app.get("/api/pod/messages")
+def pod_messages(user_id: str, limit: int = 100) -> dict[str, Any]:
+    if not user_id:
+        raise HTTPException(400, "user_id required")
+    try:
+        return {"messages": get_memory().list_pod_messages(user_id, limit=limit)}
+    except Exception as exc:
+        raise HTTPException(500, str(exc)) from exc
+
+
+@app.get("/api/pod/memory")
+def pod_memory(user_id: str) -> dict[str, Any]:
+    if not user_id:
+        raise HTTPException(400, "user_id required")
+    try:
+        memory = get_memory()
+        return {
+            "private": memory.list_agent_memories(user_id, scope="private"),
+            "note": "Private pod memory is per-user. Shared company memory lives in work_updates, tasks, blockers, etc.",
+        }
+    except Exception as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.post("/api/workers/blocker-monitor/run")

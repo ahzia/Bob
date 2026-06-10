@@ -79,17 +79,26 @@ class GeminiReasoningProvider:
 
     def answer(self, question: str, user_context: dict[str, Any], memory: dict[str, Any]) -> BrainAnswer:
         if settings.use_demo_fallback:
-            return stub_brain_answer(question)
-        try:
-            prompt = _load_prompt("qa_answer.md").format(
-                user_name=user_context.get("name", ""),
-                user_role=user_context.get("role", ""),
-                question=question,
-                retrieved_records_json=json.dumps(memory, default=str)[:12000],
-            )
-            return _call_json(settings.gemini_pro_model, prompt, BrainAnswer)
-        except Exception:
-            return stub_brain_answer(question)
+            return stub_brain_answer(question, memory)
+
+        from app.adapters.context_brain import answer_from_context
+
+        for model in (settings.gemini_pro_model, settings.gemini_flash_model):
+            try:
+                prompt = _load_prompt("qa_answer.md").format(
+                    user_name=user_context.get("name", ""),
+                    user_role=user_context.get("role", ""),
+                    question=question,
+                    retrieved_records_json=json.dumps(memory, default=str)[:12000],
+                )
+                return _call_json(model, prompt, BrainAnswer)
+            except Exception:
+                continue
+
+        grounded = answer_from_context(question, memory)
+        if grounded:
+            return grounded
+        return stub_brain_answer(question, memory)
 
     def draft_follow_up(
         self,
@@ -115,6 +124,75 @@ class GeminiReasoningProvider:
             config=types.GenerateContentConfig(temperature=0.4),
         )
         return (response.text or stub_follow_up()).strip()
+
+    def pod_chat_reply(
+        self,
+        *,
+        user_name: str,
+        user_message: str,
+        private_context: dict[str, Any] | None = None,
+    ) -> str:
+        focus = (private_context or {}).get("current_focus", {})
+        if focus.get("summary"):
+            return (
+                f"Hi {user_name}! I'm your Agent Pod. Last we talked about: {focus['summary']}. "
+                "Share a work update or ask me a question about the company."
+            )
+        return (
+            f"Hi {user_name}! I'm your personal Agent Pod. "
+            "Tell me what you're working on, or ask a question — I'll route it to the Company Brain when needed."
+        )
+
+    def pod_reply(
+        self,
+        *,
+        user_name: str,
+        user_role: str,
+        intent: str,
+        user_message: str,
+        brain_result: dict[str, Any],
+        private_context: dict[str, Any] | None = None,
+    ) -> str:
+        if settings.use_demo_fallback:
+            if intent == "update":
+                summary = brain_result.get("extraction", {}).get("summary", "Update logged.")
+                blockers = brain_result.get("extraction", {}).get("blockers", [])
+                extra = ""
+                if blockers:
+                    extra = f" I flagged a blocker: {blockers[0].get('title', '')}."
+                return (
+                    f"Thanks {user_name} — I've shared that with the Company Brain and saved it to MongoDB. "
+                    f"{summary}{extra}"
+                )
+            answer = brain_result.get("answer", "I couldn't find enough context yet.")
+            return (
+                f"I asked the Company Brain on your behalf. Here's what it found:\n\n{answer}"
+            )
+
+        try:
+            prompt = _load_prompt("pod_agent.md").format(
+                user_name=user_name,
+                user_role=user_role,
+                intent=intent,
+                user_message=user_message,
+                brain_result_json=json.dumps(brain_result, default=str)[:8000],
+            )
+            client = _client()
+            response = client.models.generate_content(
+                model=settings.gemini_flash_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.5),
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text
+        except Exception:
+            pass
+
+        if intent == "update":
+            summary = brain_result.get("extraction", {}).get("summary", "Update logged.")
+            return f"Got it — I've logged that with the Company Brain. {summary}"
+        return f"Here's what the Company Brain found:\n\n{brain_result.get('answer', '')}"
 
     def phrase_findings(self, issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not issues:

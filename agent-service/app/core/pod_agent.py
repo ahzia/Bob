@@ -1,0 +1,221 @@
+"""Personal Agent Pod — routes user chat to Company Brain and MongoDB."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Literal
+
+from app.core.agent_memory import (
+    load_private_context,
+    remember_conversation_turn,
+    remember_focus,
+    remember_interaction,
+)
+from app.core.brain import ask_company_brain
+from app.core.models import ActivityEvent
+from app.core.pipeline import ingest_update
+from app.core.ports import EmitCallback, MemoryStore, ReasoningProvider
+
+Intent = Literal["update", "question", "chat"]
+
+UPDATE_SIGNALS = (
+    "i'm working",
+    "i am working",
+    "working on",
+    "blocked",
+    "finished",
+    "completed",
+    "shipped",
+    "done with",
+    "finshed",
+    "update:",
+    "today i",
+    "this morning",
+    "blocked because",
+    "waiting on",
+    "waiting for",
+    "pushed",
+    "deployed",
+)
+QUESTION_SIGNALS = (
+    "?",
+    "what is",
+    "what are",
+    "what's",
+    "who is",
+    "why is",
+    "how is",
+    "when will",
+    "when is",
+    "is there",
+    "are there",
+    "tell me",
+    "show me",
+    "any blockers",
+    "any updates",
+    "any update",
+    "latest",
+    "status of",
+    "should i work",
+)
+GREETING_RE = re.compile(
+    r"^(hi|hello|hey|good morning|good afternoon|thanks|thank you|ok|okay|yo)[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+
+def classify_intent(message: str, user: dict[str, Any]) -> Intent:
+    lower = message.lower().strip()
+    if GREETING_RE.match(lower):
+        return "chat"
+    if re.search(r"\?\s*$", lower) or any(s in lower for s in QUESTION_SIGNALS):
+        return "question"
+    if any(s in lower for s in UPDATE_SIGNALS):
+        return "update"
+    if len(lower.split()) < 4:
+        return "chat"
+    if user.get("persona") == "manager":
+        return "question"
+    return "update"
+
+
+def handle_pod_message(
+    memory: MemoryStore,
+    reasoning: ReasoningProvider,
+    *,
+    user_id: str,
+    message: str,
+    emit: EmitCallback | None = None,
+) -> dict[str, Any]:
+    user = memory.get_user(user_id)
+    if not user:
+        raise ValueError(f"Unknown user_id: {user_id}")
+
+    text = message.strip()
+    if not text:
+        raise ValueError("Message cannot be empty")
+
+    private_ctx = load_private_context(memory, user_id)
+    memory.save_pod_message(user_id, "user", text)
+
+    if emit:
+        emit(
+            ActivityEvent(
+                type="pod_message",
+                message=f"{user['name']}'s Agent Pod received a message",
+                actor=user["name"],
+                metadata={"intent_pending": True},
+            )
+        )
+
+    intent = classify_intent(text, user)
+    trace = [
+        f"{user['name']}'s Agent Pod received your message",
+        f"Loaded private pod memory ({len(private_ctx)} record(s))",
+        f"Classified as: {intent}",
+    ]
+
+    brain_result: dict[str, Any] = {}
+    extraction = None
+    brain_answer = None
+
+    if intent == "chat":
+        trace.append("Handled locally in Agent Pod (no Company Brain write)")
+        pod_content = reasoning.pod_chat_reply(
+            user_name=user["name"],
+            user_message=text,
+            private_context=private_ctx,
+        )
+        brain_result = {"chat": True, "private_context": private_ctx}
+    elif intent == "update":
+        trace.append("Routing work update to Company Brain…")
+        trace.append("Company Brain extracting structured signals…")
+        result = ingest_update(
+            memory,
+            reasoning,
+            user_id=user_id,
+            text=text,
+            channel="pod_chat",
+            emit=emit,
+        )
+        extraction = result.get("extraction")
+        brain_result = result
+        trace.append(f"Stored shared memory in MongoDB: {result.get('stored', {})}")
+
+        ext = extraction or {}
+        remember_focus(
+            memory,
+            user_id,
+            summary=ext.get("summary", ""),
+            tasks=[t.get("title", "") for t in ext.get("tasks", [])],
+            blockers=[b.get("title", "") for b in ext.get("blockers", [])],
+        )
+        trace.append("Updated private pod memory (current_focus)")
+
+        pod_content = reasoning.pod_reply(
+            user_name=user["name"],
+            user_role=user.get("role", ""),
+            intent=intent,
+            user_message=text,
+            brain_result=brain_result,
+            private_context=private_ctx,
+        )
+    else:
+        trace.append("Routing question to Company Brain…")
+        trace.append("Company Brain querying MongoDB memory…")
+        brain_answer = ask_company_brain(
+            memory,
+            reasoning,
+            user_id=user_id,
+            question=text,
+            emit=emit,
+        )
+        brain_result = brain_answer
+        trace.append(f"Retrieved context from {len(brain_answer.get('sources', []))} source(s)")
+
+        pod_content = reasoning.pod_reply(
+            user_name=user["name"],
+            user_role=user.get("role", ""),
+            intent=intent,
+            user_message=text,
+            brain_result=brain_result,
+            private_context=private_ctx,
+        )
+
+    remember_interaction(
+        memory,
+        user_id,
+        message=text,
+        intent=intent,
+        pod_reply=pod_content,
+        brain_summary=(extraction or {}).get("summary") if extraction else (brain_answer or {}).get("answer"),
+    )
+    remember_conversation_turn(memory, user_id, text, pod_content)
+    trace.append("Saved private pod memory (last_interaction, conversation_summary)")
+
+    metadata = {
+        "intent": intent,
+        "routed_to": "company_brain" if intent != "chat" else "pod_only",
+        "trace": trace,
+        "extraction": extraction,
+        "brain_answer": brain_answer,
+        "private_memory_keys": list(private_ctx.keys()),
+    }
+    msg_id = memory.save_pod_message(user_id, "pod", pod_content, metadata)
+
+    if emit:
+        emit(
+            ActivityEvent(
+                type="pod_reply",
+                message=f"Agent Pod replied to {user['name']}",
+                actor=f"{user['name']}'s Pod",
+                metadata={"intent": intent, "message_id": msg_id},
+            )
+        )
+
+    return {
+        "message_id": msg_id,
+        "role": "pod",
+        "content": pod_content,
+        "metadata": metadata,
+    }

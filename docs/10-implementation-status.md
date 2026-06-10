@@ -52,13 +52,18 @@
    cd frontend && npm run dev
    ```
 
-## Next (Milestone B–C)
+## Next (Milestone B–E)
 
-- [ ] Wire **MongoDB MCP** (`McpToolset` / `check_mcp.py`) for partner-track compliance
-- [ ] First **Cloud Run** deploy
-- [ ] Live Gemini extraction tuned on Ahmad/Sara (not just fallback)
-- [ ] `demo_replay.py` paced animation (RelAI)
+- [x] **MongoDB MCP** bridge (`app/adapters/mongo_mcp.py`, `scripts/check_mcp.py`) — Brain reads blockers via MCP
+- [x] **Demo replay** (`app/core/demo_replay.py`, `POST /api/demo/replay`, dashboard Play Demo button)
+- [x] **Cloud Run deploy script** (`scripts/deploy_cloud_run.sh`)
+- [x] Frontend theme + demo user picker in nav
+- [x] **Agent Pod chat** (`/pod`) — conversational UI routing to Company Brain + MongoDB
+- [x] Dashboard 500 fix (timezone-aware datetime handling)
+- [ ] First **Cloud Run** deploy (run deploy script with your GCP project)
+- [ ] Live Gemini extraction tuned on Ahmad/Sara (set `USE_DEMO_FALLBACK=false`)
 - [ ] ADK agent wrapper (optional upgrade from direct GenAI)
+- [ ] Record submission video + Devpost
 
 ## Quick verify
 

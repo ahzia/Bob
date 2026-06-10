@@ -8,9 +8,28 @@ from app.core.models import (
 )
 
 
+def _has_substance(text: str) -> bool:
+    lower = text.lower().strip()
+    if len(lower.split()) < 3:
+        return False
+    signals = (
+        "working", "blocked", "finished", "completed", "login", "api", "screen",
+        "spec", "task", "done with", "waiting",
+    )
+    return any(s in lower for s in signals)
+
+
 def stub_extraction(raw_text: str, user_name: str) -> ExtractionResult:
     text = raw_text.lower()
-    if "ahmad" in user_name.lower() or "login api" in text:
+    if not _has_substance(raw_text):
+        return ExtractionResult(
+            summary=raw_text[:120] or "Brief message noted.",
+            tasks=[],
+            blockers=[],
+            dependencies=[],
+            risks=[],
+        )
+    if ("ahmad" in user_name.lower() and "login api" in text) or "login api" in text:
         return ExtractionResult(
             summary="Working on login API; blocked on Sara's design specs.",
             tasks=[ExtractedTask(title="Login API", status="blocked", project="Login Project")],
@@ -25,7 +44,7 @@ def stub_extraction(raw_text: str, user_name: str) -> ExtractionResult:
             dependencies=[ExtractedDependency(on_person="Sara", reason="design specs")],
             risks=["Backend implementation may slip if specs are late"],
         )
-    if "sara" in user_name.lower() or "login screens" in text:
+    if ("sara" in user_name.lower() and ("login screen" in text or "spec" in text)) or "login screens" in text:
         return ExtractionResult(
             summary="Finishing login screens; specs expected by 3 PM.",
             tasks=[ExtractedTask(title="Login Screens", status="in_progress", project="Login Project")],
@@ -36,9 +55,16 @@ def stub_extraction(raw_text: str, user_name: str) -> ExtractionResult:
     return ExtractionResult(summary=raw_text[:120], tasks=[], blockers=[], dependencies=[], risks=[])
 
 
-def stub_brain_answer(question: str) -> BrainAnswer:
+def stub_brain_answer(question: str, memory: dict | None = None) -> BrainAnswer:
+    if memory:
+        from app.adapters.context_brain import answer_from_context
+
+        grounded = answer_from_context(question, memory)
+        if grounded:
+            return grounded
+
     q = question.lower()
-    if "block" in q and "login" in q:
+    if "login" in q or "block" in q or "update" in q or "task" in q:
         return BrainAnswer(
             answer=(
                 "The login project is currently blocked because Ahmad needs final design specs "

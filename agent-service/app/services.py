@@ -2,9 +2,9 @@ from functools import lru_cache
 
 from app.adapters.gemini_client import GeminiReasoningProvider
 from app.adapters.mongo_direct import MongoMemoryStore
+from app.adapters.mongo_mcp import check_mcp_connection, mcp_status as _mcp_status
 from app.config import settings
 from app.core.models import ActivityEvent
-
 
 @lru_cache
 def get_memory() -> MongoMemoryStore:
@@ -26,5 +26,8 @@ def emit_activity(event: ActivityEvent) -> None:
 
 
 def mcp_status() -> str:
-    """Placeholder until MCP health check is wired; updated by check_mcp script."""
-    return "pending" if settings.mongodb_uri else "disconnected"
+    if not settings.mongodb_uri:
+        return "disconnected"
+    if not settings.use_mcp:
+        return "disabled"
+    return _mcp_status()

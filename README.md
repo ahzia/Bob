@@ -58,9 +58,26 @@ Open http://localhost:3000
 
 ```bash
 cd agent-service && source .venv/bin/activate
-python scripts/check_mongo.py
-python scripts/check_gemini.py
-BOB_API_URL=http://127.0.0.1:8080 python scripts/check_api.py
+python3 scripts/check_mongo.py
+python3 scripts/check_gemini.py
+python3 scripts/check_mcp.py      # requires Node.js/npx
+BOB_API_URL=http://127.0.0.1:8080 python3 scripts/check_api.py
+```
+
+### Play demo (paced replay)
+
+From the **Dashboard** → **Play Demo**, or via CLI:
+
+```bash
+BOB_API_URL=http://127.0.0.1:8080 python3 scripts/demo_replay.py
+```
+
+### Deploy to Cloud Run
+
+```bash
+cd agent-service
+export GCP_PROJECT_ID=your-project
+./scripts/deploy_cloud_run.sh
 ```
 
 ## API (agent service)

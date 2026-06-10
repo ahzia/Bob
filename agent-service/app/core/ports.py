@@ -22,6 +22,15 @@ class MemoryStore(Protocol):
     def list_activity(self, limit: int = 50) -> list[dict[str, Any]]: ...
     def save_findings(self, findings: list[dict[str, Any]]) -> int: ...
     def detect_blocker_issues(self, since_hours: int = 48) -> list[dict[str, Any]]: ...
+    def save_pod_message(
+        self, user_id: str, role: str, content: str, metadata: dict[str, Any] | None = None
+    ) -> str: ...
+    def list_pod_messages(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]: ...
+    def list_agent_memories(self, user_id: str, scope: str | None = None) -> list[dict[str, Any]]: ...
+    def get_agent_memory(self, user_id: str, scope: str, kind: str) -> dict[str, Any] | None: ...
+    def upsert_agent_memory(
+        self, user_id: str, scope: str, kind: str, content: dict[str, Any]
+    ) -> str: ...
 
 
 class ReasoningProvider(Protocol):
@@ -36,6 +45,23 @@ class ReasoningProvider(Protocol):
         instruction: str | None,
     ) -> str: ...
     def phrase_findings(self, issues: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+    def pod_reply(
+        self,
+        *,
+        user_name: str,
+        user_role: str,
+        intent: str,
+        user_message: str,
+        brain_result: dict[str, Any],
+        private_context: dict[str, Any] | None = None,
+    ) -> str: ...
+    def pod_chat_reply(
+        self,
+        *,
+        user_name: str,
+        user_message: str,
+        private_context: dict[str, Any] | None = None,
+    ) -> str: ...
 
 
 EmitCallback = Callable[[ActivityEvent], None]

@@ -94,3 +94,57 @@ export async function runBlockerMonitor() {
     body: JSON.stringify({ scope: { since_hours: 48 } }),
   });
 }
+
+export type DemoReplayStatus = {
+  running: boolean;
+  step: string;
+  error: string | null;
+  completed: boolean;
+};
+
+export async function startDemoReplay() {
+  return request<{ status: string; step: string }>("/api/demo/replay", { method: "POST" });
+}
+
+export async function getDemoReplayStatus() {
+  return request<DemoReplayStatus>("/api/demo/replay/status");
+}
+
+export type PodMessageMetadata = {
+  intent?: "update" | "question" | "chat";
+  routed_to?: string;
+  trace?: string[];
+  extraction?: Extraction;
+  brain_answer?: {
+    answer: string;
+    reasoning: string;
+    suggested_actions: { label: string; target_user?: string; blocker_id?: string }[];
+    sources: { type: string; id: string }[];
+  };
+};
+
+export type PodMessage = {
+  id: string;
+  role: "user" | "pod";
+  content: string;
+  created_at?: string;
+  metadata?: PodMessageMetadata;
+};
+
+export async function getPodMessages(userId: string) {
+  return request<{ messages: PodMessage[] }>(
+    `/api/pod/messages?user_id=${encodeURIComponent(userId)}`
+  );
+}
+
+export async function sendPodMessage(userId: string, message: string) {
+  return request<{
+    message_id: string;
+    role: "pod";
+    content: string;
+    metadata: PodMessageMetadata;
+  }>("/api/pod/chat", {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId, message }),
+  });
+}

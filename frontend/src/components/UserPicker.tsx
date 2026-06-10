@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { inputClassName } from "@/components/ui/Field";
 import { getUsers, type User } from "@/lib/api";
 
 const STORAGE_KEY = "bob_demo_user";
@@ -30,11 +31,26 @@ export function useDemoUser() {
   return { users, userId, user, setUser };
 }
 
-export function UserPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+export function UserPicker({
+  id,
+  value,
+  onChange,
+  label = "Demo user",
+}: {
+  id: string;
+  value: string;
+  onChange: (id: string) => void;
+  label?: string;
+}) {
   const { users } = useDemoUser();
+
   return (
     <select
-      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+      id={id}
+      name="demo-user"
+      aria-label={label}
+      autoComplete="off"
+      className={inputClassName("mt-0")}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >

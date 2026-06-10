@@ -1,57 +1,86 @@
 import Link from "next/link";
+import { Badge } from "@/components/ui/Badge";
+import { buttonSizes, buttonVariants } from "@/components/ui/Button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { cn } from "@/lib/cn";
+
+const linkButton =
+  "inline-flex items-center justify-center rounded-lg font-medium transition-colors focus-ring touch-manipulation";
+
+const pillars = [
+  {
+    title: "Agent Pod",
+    body: "Each employee shares structured work signals. Personal context stays private; shared memory feeds the brain.",
+  },
+  {
+    title: "Company Brain",
+    body: "Gemini reasons over MongoDB company memory to answer what is blocked, at risk, and what changed.",
+  },
+  {
+    title: "Worker Agents",
+    body: "Blocker Monitor scans open issues and surfaces findings with suggested follow-ups — humans approve actions.",
+  },
+];
 
 export default function HomePage() {
   return (
     <div className="space-y-10">
-      <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-        <p className="text-sm font-medium uppercase tracking-wide text-indigo-600">Google Cloud Rapid Agent Hackathon</p>
-        <h1 className="mt-2 text-4xl font-bold tracking-tight">BOB — Business Operations Brain</h1>
-        <p className="mt-4 max-w-2xl text-lg text-slate-600">
-          Companies want AI agents, but agents do not understand how a specific company works. BOB turns
-          daily work updates into structured, permissioned company memory — a living brain for your team.
-        </p>
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Link
-            href="/update"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-          >
-            Try demo — submit update
-          </Link>
-          <Link
-            href="/brain"
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50"
-          >
-            Ask the Company Brain
-          </Link>
-        </div>
+      <section>
+        <Card className="overflow-hidden">
+          <CardContent className="space-y-6 p-8">
+            <Badge className="bg-accent text-accent-foreground">Google Cloud Rapid Agent Hackathon</Badge>
+            <div className="space-y-4">
+              <h1 className="text-4xl font-bold tracking-tight text-balance">
+                BOB — Business Operations Brain
+              </h1>
+              <p className="max-w-2xl text-lg text-muted-foreground text-pretty">
+                Companies want AI agents, but agents do not understand how a specific company works. BOB turns
+                daily work updates into structured, permissioned company memory — a living brain for your team.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Link
+                href="/pod"
+                className={cn(linkButton, buttonVariants.primary, buttonSizes.md)}
+              >
+                Open Agent Pod Chat
+              </Link>
+              <Link
+                href="/update"
+                className={cn(linkButton, buttonVariants.outline, buttonSizes.md)}
+              >
+                Submit Update Form
+              </Link>
+              <Link
+                href="/brain"
+                className={cn(linkButton, buttonVariants.outline, buttonSizes.md)}
+              >
+                Ask the Company Brain
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
       </section>
 
-      <section className="grid gap-4 md:grid-cols-3">
-        {[
-          {
-            title: "Agent Pod",
-            body: "Each employee shares structured work signals. Personal context stays private; shared memory feeds the brain.",
-          },
-          {
-            title: "Company Brain",
-            body: "Gemini reasons over MongoDB company memory to answer what is blocked, at risk, and what changed.",
-          },
-          {
-            title: "Worker Agents",
-            body: "Blocker Monitor scans open issues and surfaces findings with suggested follow-ups — humans approve actions.",
-          },
-        ].map((card) => (
-          <div key={card.title} className="rounded-xl border border-slate-200 bg-white p-5">
-            <h2 className="font-semibold">{card.title}</h2>
-            <p className="mt-2 text-sm text-slate-600">{card.body}</p>
-          </div>
+      <section className="grid gap-4 md:grid-cols-3" aria-label="Product pillars">
+        {pillars.map((card) => (
+          <Card key={card.title}>
+            <CardHeader>
+              <CardTitle>{card.title}</CardTitle>
+              <CardDescription>{card.body}</CardDescription>
+            </CardHeader>
+          </Card>
         ))}
       </section>
 
-      <section className="rounded-xl border border-dashed border-slate-300 p-5 text-sm text-slate-600">
-        <strong>Demo scenario:</strong> Ahmad (backend) and Sara (design) work on the Login Project. Maria
-        (manager) asks what is blocking the project. BOB extracts blockers, links dependencies, and proposes
-        a follow-up — powered by Gemini + MongoDB Atlas.
+      <section>
+        <Card className="border-dashed">
+          <CardContent className="p-5 text-sm text-muted-foreground">
+            <strong className="text-foreground">Demo scenario:</strong> Ahmad (backend) and Sara (design) work
+            on the Login Project. Maria (manager) asks what is blocking the project. BOB extracts blockers,
+            links dependencies, and proposes a follow-up — powered by Gemini + MongoDB Atlas.
+          </CardContent>
+        </Card>
       </section>
     </div>
   );

@@ -13,6 +13,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _ensure_utc(value: datetime | str | None) -> datetime:
+    if value is None:
+        return _now()
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return _ensure_utc(parsed)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _oid(value: str | ObjectId) -> ObjectId:
     return value if isinstance(value, ObjectId) else ObjectId(value)
 
@@ -63,6 +74,12 @@ class MongoMemoryStore:
 
     def _findings(self):
         return self._db["findings"]
+
+    def _conversations(self):
+        return self._db["pod_conversations"]
+
+    def _agent_memories(self):
+        return self._db["agent_memories"]
 
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         doc = self._users().find_one({"_id": _oid(user_id)})
@@ -239,10 +256,16 @@ class MongoMemoryStore:
             s["blocking_user"] = users.get(str(b.get("blocking_user_id")), "")
             return s
 
+        enriched_updates = []
+        for u in updates:
+            s = _serialize(u)
+            s["user"] = users.get(str(u.get("user_id")), "")
+            enriched_updates.append(s)
+
         return {
             "blockers": [enrich_blocker(b) for b in blockers],
             "tasks": [_serialize(t) for t in tasks],
-            "work_updates": [_serialize(u) for u in updates],
+            "work_updates": enriched_updates,
             "dependencies": [_serialize(d) for d in deps],
             "users": users,
         }
@@ -262,7 +285,8 @@ class MongoMemoryStore:
             blocking = user_map.get(str(b.get("blocking_user_id")))
             s["blocked_user"] = blocked["name"] if blocked else ""
             s["blocking_user"] = blocking["name"] if blocking else ""
-            age = _now() - b.get("created_at", _now())
+            created = _ensure_utc(b.get("created_at"))
+            age = _now() - created
             s["age_hours"] = max(1, int(age.total_seconds() // 3600))
             open_blockers.append(s)
 
@@ -316,6 +340,72 @@ class MongoMemoryStore:
             for a in self._activity().find().sort("created_at", -1).limit(limit)
         ]
 
+    def save_pod_message(
+        self,
+        user_id: str,
+        role: str,
+        content: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        now = _now()
+        result = self._conversations().insert_one(
+            {
+                "user_id": _oid(user_id),
+                "role": role,
+                "content": content,
+                "metadata": metadata or {},
+                "created_at": now,
+            }
+        )
+        return str(result.inserted_id)
+
+    def list_pod_messages(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        return [
+            _serialize(m)
+            for m in self._conversations()
+            .find({"user_id": _oid(user_id)})
+            .sort("created_at", 1)
+            .limit(limit)
+        ]
+
+    def list_agent_memories(
+        self, user_id: str, scope: str | None = None
+    ) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {"user_id": _oid(user_id)}
+        if scope:
+            query["scope"] = scope
+        return [_serialize(m) for m in self._agent_memories().find(query).sort("updated_at", -1)]
+
+    def get_agent_memory(
+        self, user_id: str, scope: str, kind: str
+    ) -> dict[str, Any] | None:
+        doc = self._agent_memories().find_one(
+            {"user_id": _oid(user_id), "scope": scope, "kind": kind}
+        )
+        return _serialize(doc) if doc else None
+
+    def upsert_agent_memory(
+        self,
+        user_id: str,
+        scope: str,
+        kind: str,
+        content: dict[str, Any],
+    ) -> str:
+        now = _now()
+        uid = _oid(user_id)
+        result = self._agent_memories().update_one(
+            {"user_id": uid, "scope": scope, "kind": kind},
+            {
+                "$set": {"content": content, "updated_at": now},
+                "$setOnInsert": {"user_id": uid, "scope": scope, "kind": kind, "created_at": now},
+            },
+            upsert=True,
+        )
+        if result.upserted_id:
+            return str(result.upserted_id)
+        doc = self._agent_memories().find_one({"user_id": uid, "scope": scope, "kind": kind})
+        return str(doc["_id"]) if doc else ""
+
     def save_findings(self, findings: list[dict[str, Any]]) -> int:
         now = _now()
         count = 0
@@ -327,7 +417,10 @@ class MongoMemoryStore:
     def detect_blocker_issues(self, since_hours: int = 48) -> list[dict[str, Any]]:
         cutoff = _now() - timedelta(hours=since_hours)
         issues = []
-        for b in self._blockers().find({"status": "open", "created_at": {"$lte": cutoff}}):
+        for b in self._blockers().find({"status": "open"}):
+            created = _ensure_utc(b.get("created_at"))
+            if created > cutoff:
+                continue
             issues.append(
                 {
                     "kind": "unresolved_blocker",
