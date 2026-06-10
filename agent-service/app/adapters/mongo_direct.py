@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from bson import ObjectId
+from pymongo import MongoClient
+
+from app.core.models import ActivityEvent, ExtractionResult
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _oid(value: str | ObjectId) -> ObjectId:
+    return value if isinstance(value, ObjectId) else ObjectId(value)
+
+
+def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
+    out = dict(doc)
+    if "_id" in out:
+        out["id"] = str(out.pop("_id"))
+    for key, val in list(out.items()):
+        if isinstance(val, ObjectId):
+            out[key] = str(val)
+        elif isinstance(val, datetime):
+            out[key] = val.isoformat()
+    return out
+
+
+class MongoMemoryStore:
+    def __init__(self, uri: str):
+        self._client = MongoClient(uri)
+        self._db = self._client.get_default_database()
+
+    def _users(self):
+        return self._db["users"]
+
+    def _teams(self):
+        return self._db["teams"]
+
+    def _projects(self):
+        return self._db["projects"]
+
+    def _updates(self):
+        return self._db["work_updates"]
+
+    def _tasks(self):
+        return self._db["tasks"]
+
+    def _blockers(self):
+        return self._db["blockers"]
+
+    def _dependencies(self):
+        return self._db["dependencies"]
+
+    def _graph(self):
+        return self._db["company_graph"]
+
+    def _activity(self):
+        return self._db["activity"]
+
+    def _findings(self):
+        return self._db["findings"]
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        doc = self._users().find_one({"_id": _oid(user_id)})
+        return _serialize(doc) if doc else None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        return [_serialize(u) for u in self._users().find()]
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        return [_serialize(p) for p in self._projects().find()]
+
+    def _resolve_user_by_name(self, name: str | None) -> ObjectId | None:
+        if not name:
+            return None
+        doc = self._users().find_one({"name": {"$regex": f"^{name}$", "$options": "i"}})
+        return doc["_id"] if doc else None
+
+    def _resolve_project_by_name(self, name: str | None) -> ObjectId | None:
+        if not name:
+            return None
+        doc = self._projects().find_one({"name": {"$regex": name, "$options": "i"}})
+        return doc["_id"] if doc else None
+
+    def create_work_update(self, doc: dict[str, Any]) -> str:
+        now = _now()
+        payload = {
+            **doc,
+            "user_id": _oid(doc["user_id"]),
+            "status": "received",
+            "created_at": now,
+            "updated_at": now,
+        }
+        result = self._updates().insert_one(payload)
+        return str(result.inserted_id)
+
+    def save_extraction(
+        self,
+        update_id: str,
+        user_id: str,
+        project_id: str | None,
+        extraction: ExtractionResult,
+    ) -> dict[str, int]:
+        now = _now()
+        uid = _oid(user_id)
+        counts = {"tasks": 0, "blockers": 0, "dependencies": 0, "graph_edges": 0}
+
+        inferred_project = project_id or None
+        if not inferred_project and extraction.tasks:
+            inferred_project = self._resolve_project_by_name(extraction.tasks[0].project)
+        inferred_project_id = str(inferred_project) if inferred_project else None
+        if isinstance(inferred_project, ObjectId):
+            inferred_project_id = str(inferred_project)
+
+        self._updates().update_one(
+            {"_id": _oid(update_id)},
+            {
+                "$set": {
+                    "extracted_summary": extraction.summary,
+                    "status": "processed",
+                    "project_id": _oid(inferred_project_id) if inferred_project_id else None,
+                    "updated_at": now,
+                }
+            },
+        )
+
+        task_ids: dict[str, ObjectId] = {}
+        for task in extraction.tasks:
+            pid = self._resolve_project_by_name(task.project) or (
+                _oid(inferred_project_id) if inferred_project_id else None
+            )
+            doc = {
+                "title": task.title,
+                "description": extraction.summary,
+                "owner_id": uid,
+                "project_id": pid,
+                "status": task.status,
+                "deadline": None,
+                "source_update_id": _oid(update_id),
+                "source": "gemini_extraction",
+                "confidence": 0.9,
+                "created_at": now,
+                "updated_at": now,
+            }
+            inserted = self._tasks().insert_one(doc)
+            task_ids[task.title] = inserted.inserted_id
+            counts["tasks"] += 1
+            self._graph().insert_one(
+                {
+                    "from": {"type": "person", "id": uid},
+                    "to": {"type": "task", "id": inserted.inserted_id},
+                    "relationship": "works_on",
+                    "confidence": 0.9,
+                    "source": "gemini_extraction",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+            counts["graph_edges"] += 1
+
+        for blocker in extraction.blockers:
+            blocking_id = self._resolve_user_by_name(blocker.blocking_person)
+            pid = self._resolve_project_by_name(
+                extraction.tasks[0].project if extraction.tasks else None
+            ) or (_oid(inferred_project_id) if inferred_project_id else None)
+            task_id = next(iter(task_ids.values()), None)
+            doc = {
+                "title": blocker.title,
+                "description": blocker.description or blocker.title,
+                "blocked_user_id": uid,
+                "blocking_user_id": blocking_id,
+                "project_id": pid,
+                "task_id": task_id,
+                "status": "open",
+                "severity": blocker.severity,
+                "expected_resolution": blocker.expected_resolution,
+                "suggested_action": f"Follow up with {blocker.blocking_person}" if blocker.blocking_person else None,
+                "source_update_id": _oid(update_id),
+                "source": "gemini_extraction",
+                "confidence": 0.9,
+                "created_at": now,
+                "updated_at": now,
+            }
+            inserted = self._blockers().insert_one(doc)
+            counts["blockers"] += 1
+            if blocking_id:
+                self._graph().insert_one(
+                    {
+                        "from": {"type": "person", "id": uid},
+                        "to": {"type": "person", "id": blocking_id},
+                        "relationship": "blocked_by",
+                        "confidence": 0.9,
+                        "source": "gemini_extraction",
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                )
+                counts["graph_edges"] += 1
+
+        for dep in extraction.dependencies:
+            target_id = self._resolve_user_by_name(dep.on_person)
+            doc = {
+                "source_type": "person",
+                "source_id": uid,
+                "target_type": "person" if target_id else "external",
+                "target_id": target_id or dep.on_person,
+                "dependency_type": "waiting_on",
+                "status": "active",
+                "reason": dep.reason,
+                "created_at": now,
+                "updated_at": now,
+            }
+            self._dependencies().insert_one(doc)
+            counts["dependencies"] += 1
+
+        return counts
+
+    def get_context_for_question(self, question: str) -> dict[str, Any]:
+        q = question.lower()
+        project_filter = {}
+        if "login" in q:
+            project = self._projects().find_one({"name": {"$regex": "login", "$options": "i"}})
+            if project:
+                project_filter = {"project_id": project["_id"]}
+
+        blockers = list(self._blockers().find({**project_filter, "status": "open"}).limit(20))
+        tasks = list(self._tasks().find(project_filter or {}).sort("updated_at", -1).limit(20))
+        updates = list(self._updates().find(project_filter or {}).sort("created_at", -1).limit(20))
+        deps = list(self._dependencies().find().sort("created_at", -1).limit(20))
+        users = {str(u["_id"]): u["name"] for u in self._users().find()}
+
+        def enrich_blocker(b: dict) -> dict:
+            s = _serialize(b)
+            s["blocked_user"] = users.get(str(b.get("blocked_user_id")), "")
+            s["blocking_user"] = users.get(str(b.get("blocking_user_id")), "")
+            return s
+
+        return {
+            "blockers": [enrich_blocker(b) for b in blockers],
+            "tasks": [_serialize(t) for t in tasks],
+            "work_updates": [_serialize(u) for u in updates],
+            "dependencies": [_serialize(d) for d in deps],
+            "users": users,
+        }
+
+    def get_blocker(self, blocker_id: str) -> dict[str, Any] | None:
+        doc = self._blockers().find_one({"_id": _oid(blocker_id)})
+        return _serialize(doc) if doc else None
+
+    def get_dashboard(self) -> dict[str, Any]:
+        users = list(self._users().find())
+        user_map = {str(u["_id"]): u for u in users}
+        projects = [_serialize(p) for p in self._projects().find()]
+        open_blockers = []
+        for b in self._blockers().find({"status": "open"}):
+            s = _serialize(b)
+            blocked = user_map.get(str(b.get("blocked_user_id")))
+            blocking = user_map.get(str(b.get("blocking_user_id")))
+            s["blocked_user"] = blocked["name"] if blocked else ""
+            s["blocking_user"] = blocking["name"] if blocking else ""
+            age = _now() - b.get("created_at", _now())
+            s["age_hours"] = max(1, int(age.total_seconds() // 3600))
+            open_blockers.append(s)
+
+        latest_updates = []
+        for u in self._updates().find().sort("created_at", -1).limit(10):
+            s = _serialize(u)
+            owner = user_map.get(str(u.get("user_id")))
+            s["user"] = owner["name"] if owner else "Unknown"
+            s["summary"] = u.get("extracted_summary") or u.get("raw_message", "")[:120]
+            s["date"] = u.get("date")
+            latest_updates.append(s)
+
+        people = []
+        for u in users:
+            uid = u["_id"]
+            task = self._tasks().find_one({"owner_id": uid}, sort=[("updated_at", -1)])
+            blocked = self._blockers().find_one({"blocked_user_id": uid, "status": "open"})
+            people.append(
+                {
+                    "id": str(uid),
+                    "name": u["name"],
+                    "role": u.get("role", ""),
+                    "current_task": task["title"] if task else None,
+                    "blocked": blocked is not None,
+                }
+            )
+
+        findings = [_serialize(f) for f in self._findings().find().sort("created_at", -1).limit(10)]
+        return {
+            "projects": projects,
+            "open_blockers": open_blockers,
+            "latest_updates": latest_updates,
+            "people": people,
+            "findings": findings,
+        }
+
+    def append_activity(self, event: ActivityEvent) -> None:
+        self._activity().insert_one(
+            {
+                "type": event.type,
+                "message": event.message,
+                "actor": event.actor,
+                "metadata": event.metadata,
+                "created_at": _now(),
+            }
+        )
+
+    def list_activity(self, limit: int = 50) -> list[dict[str, Any]]:
+        return [
+            _serialize(a)
+            for a in self._activity().find().sort("created_at", -1).limit(limit)
+        ]
+
+    def save_findings(self, findings: list[dict[str, Any]]) -> int:
+        now = _now()
+        count = 0
+        for f in findings:
+            self._findings().insert_one({**f, "status": "open", "created_at": now})
+            count += 1
+        return count
+
+    def detect_blocker_issues(self, since_hours: int = 48) -> list[dict[str, Any]]:
+        cutoff = _now() - timedelta(hours=since_hours)
+        issues = []
+        for b in self._blockers().find({"status": "open", "created_at": {"$lte": cutoff}}):
+            issues.append(
+                {
+                    "kind": "unresolved_blocker",
+                    "subject": {"type": "blocker", "id": str(b["_id"])},
+                    "summary": f"Blocker open >{since_hours}h: {b.get('title')}",
+                    "risk": b.get("severity", "moderate"),
+                    "suggested_action": b.get("suggested_action"),
+                    "worker": "blocker_monitor",
+                }
+            )
+        soon = _now() + timedelta(days=7)
+        for p in self._projects().find({"deadline": {"$lte": soon.isoformat()[:10]}, "status": "active"}):
+            open_count = self._blockers().count_documents(
+                {"project_id": p["_id"], "status": "open"}
+            )
+            if open_count:
+                issues.append(
+                    {
+                        "kind": "deadline_risk",
+                        "subject": {"type": "project", "id": str(p["_id"])},
+                        "summary": f"Project {p['name']} deadline soon with {open_count} open blocker(s)",
+                        "risk": p.get("risk_level", "moderate"),
+                        "suggested_action": "Review blockers before deadline",
+                        "worker": "blocker_monitor",
+                    }
+                )
+        return issues
