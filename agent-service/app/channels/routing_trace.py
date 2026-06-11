@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from app.config import settings
 from app.core.models import ActivityEvent
 from app.core.ports import EmitCallback, MemoryStore
 
@@ -40,6 +41,21 @@ def _truncate(value: Any, limit: int = 1200) -> Any:
 
 def get_routing_session() -> RoutingSession | None:
     return _session.get()
+
+
+class _NullRoutingSession:
+    """No-op session when live routing observability is disabled."""
+
+    trace_id = ""
+
+    def complete(self, result: dict[str, Any]) -> None:
+        pass
+
+    def fail(self, error: str) -> None:
+        pass
+
+    def add_step(self, **kwargs: Any) -> str:
+        return ""
 
 
 class RoutingSession:
@@ -234,7 +250,11 @@ def routing_session_scope(
     channel: str,
     message: str,
     emit: EmitCallback | None = None,
-) -> Iterator[RoutingSession]:
+) -> Iterator[RoutingSession | _NullRoutingSession]:
+    if not settings.routing_live_enabled:
+        yield _NullRoutingSession()
+        return
+
     session = RoutingSession(
         memory,
         user_id=user_id,

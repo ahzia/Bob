@@ -41,7 +41,15 @@ function JsonBlock({ label, data }: { label: string; data: unknown }) {
   );
 }
 
-function StepRow({ step, isLatest }: { step: RoutingStep; isLatest: boolean }) {
+function StepRow({
+  step,
+  isLatest,
+  style,
+}: {
+  step: RoutingStep;
+  isLatest: boolean;
+  style?: React.CSSProperties;
+}) {
   const [open, setOpen] = useState(isLatest);
   const hasLogs = step.request != null || step.response != null;
 
@@ -51,6 +59,7 @@ function StepRow({ step, isLatest }: { step: RoutingStep; isLatest: boolean }) {
         "routing-step-enter relative pl-8",
         step.status === "active" && "routing-step-active"
       )}
+      style={style}
     >
       <span
         className={cn(
@@ -113,7 +122,13 @@ function StepRow({ step, isLatest }: { step: RoutingStep; isLatest: boolean }) {
   );
 }
 
-export function RoutingTimeline({ steps }: { steps: RoutingStep[] }) {
+export function RoutingTimeline({
+  steps,
+  animateNew = false,
+}: {
+  steps: RoutingStep[];
+  animateNew?: boolean;
+}) {
   if (!steps.length) {
     return (
       <p className="py-8 text-center text-sm text-muted-foreground">
@@ -126,8 +141,13 @@ export function RoutingTimeline({ steps }: { steps: RoutingStep[] }) {
 
   return (
     <ol className="relative space-y-4 border-l-2 border-primary/20 pl-4">
-      {steps.map((step) => (
-        <StepRow key={step.id} step={step} isLatest={step.id === latestId} />
+      {steps.map((step, i) => (
+        <StepRow
+          key={step.id}
+          step={step}
+          isLatest={step.id === latestId}
+          style={animateNew ? { animationDelay: `${i * 0.06}s` } : undefined}
+        />
       ))}
     </ol>
   );

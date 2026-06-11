@@ -4,6 +4,7 @@ from typing import Any
 
 from app.channels.identity import resolve_user
 from app.channels.routing_trace import routing_session_scope
+from app.config import settings
 from app.channels.types import InboundMessage, OutboundMessage
 from app.core.models import ActivityEvent
 from app.core.pod_agent import handle_pod_message
@@ -75,7 +76,7 @@ def handle_inbound(
             session.complete(result)
         except Exception:
             pass
-        trace_id = session.trace_id
+        trace_id = session.trace_id if settings.routing_live_enabled else None
     outbound = OutboundMessage(
         text=result["content"],
         thread_ref=msg.thread_ref,

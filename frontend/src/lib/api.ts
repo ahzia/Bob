@@ -153,12 +153,40 @@ export type RoutingTrace = {
   graph?: RoutingGraphData | null;
 };
 
-export async function getRoutingTraces(limit = 15) {
-  return request<{ traces: RoutingTrace[] }>(`/api/routing/traces?limit=${limit}`);
+export async function getRoutingConfig() {
+  return request<{ enabled: boolean }>("/api/routing/config");
+}
+
+export async function getRoutingTraces(limit = 15, since?: string) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (since) params.set("since", since);
+  return request<{ enabled?: boolean; traces: RoutingTrace[] }>(
+    `/api/routing/traces?${params}`
+  );
+}
+
+export async function getRoutingTracesSince(since: string, limit = 20) {
+  return getRoutingTraces(limit, since);
 }
 
 export async function getRoutingTrace(traceId: string) {
   return request<{ trace: RoutingTrace }>(`/api/routing/traces/${encodeURIComponent(traceId)}`);
+}
+
+export type AgentInfo = {
+  id: string;
+  name: string;
+  type: string;
+  framework?: string;
+  model?: string;
+  user_id?: string;
+  role?: string;
+  tools?: string[];
+  description?: string;
+};
+
+export async function getAgents() {
+  return request<{ framework: string; agents: AgentInfo[] }>("/api/agents");
 }
 
 export type PodMessageMetadata = {

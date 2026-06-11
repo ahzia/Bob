@@ -703,8 +703,13 @@ class MongoMemoryStore:
         doc = self._routing_traces().find_one({"_id": trace_id})
         return _serialize(doc) if doc else None
 
-    def list_routing_traces(self, limit: int = 10) -> list[dict[str, Any]]:
-        cursor = self._routing_traces().find().sort("updated_at", -1).limit(limit)
+    def list_routing_traces(
+        self, limit: int = 10, *, since: str | None = None
+    ) -> list[dict[str, Any]]:
+        query: dict[str, Any] = {}
+        if since:
+            query["started_at"] = {"$gte": since}
+        cursor = self._routing_traces().find(query).sort("started_at", -1).limit(limit)
         return [_serialize(d) for d in cursor]
 
     def detect_blocker_issues(self, since_hours: int = 48) -> list[dict[str, Any]]:

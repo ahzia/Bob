@@ -94,7 +94,7 @@ export default function PodChatPage() {
           <div className="flex items-center gap-2">
             {lastTraceId && (
               <Link
-                href={`/routing?trace=${lastTraceId}`}
+                href={`/routing?tab=live`}
                 className="text-xs font-medium text-primary hover:underline"
               >
                 View last route →

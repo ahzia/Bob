@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     slack_enabled: bool = False
     slack_team_id: str = ""
 
+    # Observability only — when false, no routing trace writes or live graph API load.
+    routing_live_enabled: bool = True
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

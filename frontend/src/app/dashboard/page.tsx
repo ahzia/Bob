@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import Link from "next/link";
-import { LiveRoutingPanel } from "@/components/routing/LiveRoutingPanel";
 import {
   getActivity,
   getDashboard,
@@ -135,17 +134,20 @@ export default function DashboardPage() {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Live routing</CardTitle>
+            <CardTitle>Routing & architecture</CardTitle>
             <p className="text-xs text-muted-foreground">
-              Internal path — not shown to users in Slack
+              Explain the system or watch live message routing (optional observability)
             </p>
           </div>
-          <Link href="/routing" className="text-xs font-medium text-primary hover:underline">
-            Open full graph →
+          <Link
+            href="/routing"
+            className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-primary hover:bg-muted"
+          >
+            Open routing →
           </Link>
         </CardHeader>
-        <CardContent className="pt-0">
-          <LiveRoutingPanel compact />
+        <CardContent className="pt-0 text-xs text-muted-foreground">
+          Architecture diagram + session-scoped live graph. Does not affect Slack or web replies.
         </CardContent>
       </Card>
 
