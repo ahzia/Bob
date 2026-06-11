@@ -1,29 +1,26 @@
 #!/usr/bin/env bash
-# Deploy BOB agent-service to Cloud Run (frontend on Vercel points NEXT_PUBLIC_API_URL here).
+# Deploy BOB agent-service to Google Cloud Run.
 #
-# Prerequisites:
-#   gcloud auth login
-#   gcloud config set project YOUR_PROJECT_ID
-#   export GCP_PROJECT_ID=YOUR_PROJECT_ID
+# Prerequisites: gcloud installed + logged in. Run ./scripts/setup_gcp.sh once.
 #
 # Usage (from agent-service/):
 #   ./scripts/deploy_cloud_run.sh
-#
-# After deploy, set Vercel env:
-#   NEXT_PUBLIC_API_URL=https://<cloud-run-url>
-#   And update CORS_ORIGINS below (or in .env) to your Vercel URL.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PROJECT_ID="${GCP_PROJECT_ID:-}"
-REGION="${GCP_REGION:-us-central1}"
-SERVICE="${CLOUD_RUN_SERVICE:-bob-agent}"
-IMAGE="gcr.io/${PROJECT_ID}/${SERVICE}"
+if [[ -x "$ROOT/.venv/bin/python3" ]]; then
+  PYTHON="$ROOT/.venv/bin/python3"
+elif command -v python3 >/dev/null 2>&1; then
+  PYTHON="python3"
+else
+  echo "ERROR: python3 not found"
+  exit 1
+fi
 
-if [[ -z "$PROJECT_ID" ]]; then
-  echo "Set GCP_PROJECT_ID (e.g. export GCP_PROJECT_ID=my-project)"
+if ! command -v gcloud >/dev/null 2>&1; then
+  echo "ERROR: gcloud not found. Install: https://cloud.google.com/sdk/docs/install"
   exit 1
 fi
 
@@ -32,52 +29,60 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
-# shellcheck disable=SC1091
-set -a
-source .env
-set +a
+# Do NOT `source .env` — MongoDB URIs contain & which bash treats as background jobs.
+read_env() {
+  "$PYTHON" -c "
+from dotenv import dotenv_values
+from pathlib import Path
+e = dotenv_values(Path('.env'))
+print(e.get('$1', '') or '')
+"
+}
 
-if [[ -z "${MONGODB_URI:-}" ]]; then
+PROJECT_ID="$(read_env GCP_PROJECT_ID)"
+if [[ -z "$PROJECT_ID" ]]; then
+  PROJECT_ID="$(read_env GOOGLE_CLOUD_PROJECT)"
+  PROJECT_ID="${PROJECT_ID#projects/}"
+fi
+
+REGION="$(read_env GCP_REGION)"
+REGION="${REGION:-us-central1}"
+SERVICE="${CLOUD_RUN_SERVICE:-bob-agent}"
+REPO="bob"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${SERVICE}"
+
+if [[ -z "$PROJECT_ID" ]]; then
+  echo "Set GCP_PROJECT_ID in .env (your GCP project ID, e.g. bob-agent-499013)"
+  exit 1
+fi
+
+MONGODB_URI="$(read_env MONGODB_URI)"
+GOOGLE_API_KEY="$(read_env GOOGLE_API_KEY)"
+GOOGLE_CLOUD_PROJECT_VAL="$(read_env GOOGLE_CLOUD_PROJECT)"
+
+if [[ -z "$MONGODB_URI" ]]; then
   echo "MONGODB_URI must be set in .env"
   exit 1
 fi
 
-if [[ -z "${GOOGLE_API_KEY:-}" && -z "${GOOGLE_CLOUD_PROJECT:-}" ]]; then
-  echo "Set GOOGLE_API_KEY or GOOGLE_CLOUD_PROJECT in .env for Gemini/ADK"
+if [[ -z "$GOOGLE_API_KEY" && -z "$GOOGLE_CLOUD_PROJECT_VAL" ]]; then
+  echo "Set GOOGLE_API_KEY or GOOGLE_CLOUD_PROJECT in .env"
   exit 1
 fi
 
-# Comma-separated env vars for Cloud Run (no spaces around =)
-join_env() {
-  local IFS=,
-  echo "$*"
-}
+echo "==> Project: $PROJECT_ID | Region: $REGION | Service: $SERVICE"
 
-ENV_PARTS=(
-  "MONGODB_URI=${MONGODB_URI}"
-  "GEMINI_FLASH_MODEL=${GEMINI_FLASH_MODEL:-gemini-2.5-flash}"
-  "GEMINI_PRO_MODEL=${GEMINI_PRO_MODEL:-gemini-2.5-pro}"
-  "USE_MCP=${USE_MCP:-false}"
-  "USE_ADK=${USE_ADK:-true}"
-  "USE_DEMO_FALLBACK=${USE_DEMO_FALLBACK:-false}"
-  "ROUTING_LIVE_ENABLED=${ROUTING_LIVE_ENABLED:-true}"
-  "CORS_ORIGINS=${CORS_ORIGINS:-*}"
-  "SLACK_ENABLED=${SLACK_ENABLED:-false}"
-)
+echo "==> Generating Cloud Run env file from .env"
+"$PYTHON" scripts/generate_cloudrun_env.py
 
-[[ -n "${GOOGLE_API_KEY:-}" ]] && ENV_PARTS+=("GOOGLE_API_KEY=${GOOGLE_API_KEY}")
-[[ -n "${GOOGLE_CLOUD_PROJECT:-}" ]] && ENV_PARTS+=("GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT}")
-[[ -n "${GOOGLE_CLOUD_LOCATION:-}" ]] && ENV_PARTS+=("GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}")
-[[ -n "${SLACK_BOT_TOKEN:-}" ]] && ENV_PARTS+=("SLACK_BOT_TOKEN=${SLACK_BOT_TOKEN}")
-[[ -n "${SLACK_SIGNING_SECRET:-}" ]] && ENV_PARTS+=("SLACK_SIGNING_SECRET=${SLACK_SIGNING_SECRET}")
-[[ -n "${SLACK_TEAM_ID:-}" ]] && ENV_PARTS+=("SLACK_TEAM_ID=${SLACK_TEAM_ID}")
+echo "==> Building and pushing image (Cloud Build)..."
+gcloud builds submit \
+  --tag "$IMAGE" \
+  --project "$PROJECT_ID" \
+  --timeout=1200 \
+  .
 
-ENV_CSV=$(join_env "${ENV_PARTS[@]}")
-
-echo "==> Building image ${IMAGE}"
-gcloud builds submit --tag "$IMAGE" --project "$PROJECT_ID" .
-
-echo "==> Deploying ${SERVICE} to Cloud Run (${REGION})"
+echo "==> Deploying to Cloud Run..."
 gcloud run deploy "$SERVICE" \
   --image "$IMAGE" \
   --platform managed \
@@ -89,19 +94,30 @@ gcloud run deploy "$SERVICE" \
   --cpu 1 \
   --timeout 300 \
   --min-instances 0 \
-  --max-instances 3 \
-  --set-env-vars "$ENV_CSV"
+  --max-instances 5 \
+  --env-vars-file .env.cloudrun.yaml
 
-SERVICE_URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)')
+SERVICE_URL=$(gcloud run services describe "$SERVICE" \
+  --region "$REGION" \
+  --project "$PROJECT_ID" \
+  --format='value(status.url)')
+
+RESULT_FILE="$ROOT/DEPLOY_RESULT.txt"
+cat > "$RESULT_FILE" <<EOF
+BOB backend deployed
+==================
+URL: ${SERVICE_URL}
+Health: ${SERVICE_URL}/health
+MongoDB status: ${SERVICE_URL}/api/mongodb/status?refresh_mcp=true
+Slack events: ${SERVICE_URL}/api/channels/slack/events
+
+Frontend (Vercel):
+  NEXT_PUBLIC_API_URL=${SERVICE_URL}
+
+After Vercel deploy, add your Vercel URL to CORS_ORIGINS in .env and re-run this script.
+EOF
 
 echo ""
-echo "Deployed: ${SERVICE_URL}"
+cat "$RESULT_FILE"
 echo ""
-echo "Next steps:"
-echo "  1. Vercel: NEXT_PUBLIC_API_URL=${SERVICE_URL}"
-echo "  2. Redeploy with CORS_ORIGINS=https://your-app.vercel.app in .env"
-echo "  3. Slack Event URL: ${SERVICE_URL}/api/channels/slack/events"
-echo "  4. Health check: ${SERVICE_URL}/health?refresh_mcp=true"
-echo ""
-echo "MongoDB track: set USE_MCP=true in .env if scripts/check_mcp.py passes (Node included in image)."
-echo "Verify: curl ${SERVICE_URL}/api/mongodb/status?refresh_mcp=true"
+echo "Saved to $RESULT_FILE"
