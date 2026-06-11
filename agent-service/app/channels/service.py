@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from typing import Any
+
+from app.channels.identity import resolve_user
+from app.channels.types import InboundMessage, OutboundMessage
+from app.core.models import ActivityEvent
+from app.core.pod_agent import handle_pod_message
+from app.core.ports import EmitCallback, MemoryStore, ReasoningProvider
+
+UNKNOWN_USER_REPLY = (
+    "Hi! I don't have your BOB account linked yet. "
+    "Ask your admin to link your Slack member ID to your team profile."
+)
+
+
+def handle_inbound(
+    memory: MemoryStore,
+    reasoning: ReasoningProvider,
+    msg: InboundMessage,
+    *,
+    emit: EmitCallback | None = None,
+) -> OutboundMessage:
+    if emit:
+        emit(
+            ActivityEvent(
+                type="channel_inbound",
+                message=f"Inbound via {msg.channel}",
+                actor=msg.channel_user_ref,
+                metadata={
+                    "channel": msg.channel,
+                    "thread_ref": msg.thread_ref,
+                    "external_id": msg.external_id,
+                },
+            )
+        )
+
+    user = resolve_user(memory, msg.channel, msg.channel_user_ref)
+    if not user:
+        if emit:
+            emit(
+                ActivityEvent(
+                    type="channel_identity_missing",
+                    message=f"Unknown user on {msg.channel}: {msg.channel_user_ref}",
+                    actor="Channel Gateway",
+                    metadata={"channel": msg.channel, "channel_user_ref": msg.channel_user_ref},
+                )
+            )
+        return OutboundMessage(
+            text=UNKNOWN_USER_REPLY,
+            thread_ref=msg.thread_ref,
+            metadata={"error": "identity_missing", "channel_user_ref": msg.channel_user_ref},
+        )
+
+    result = handle_pod_message(
+        memory,
+        reasoning,
+        user_id=user.user_id,
+        message=msg.text,
+        channel=msg.channel,
+        thread_ref=msg.thread_ref,
+        external_id=msg.external_id,
+        emit=emit,
+    )
+
+    outbound = OutboundMessage(
+        text=result["content"],
+        thread_ref=msg.thread_ref,
+        metadata={
+            "intent": result["metadata"].get("intent"),
+            "routed_to": result["metadata"].get("routed_to"),
+            "tools_called": result["metadata"].get("tools_called", []),
+            "framework": result["metadata"].get("framework"),
+            "message_id": result.get("message_id"),
+            "channel": msg.channel,
+        },
+    )
+
+    if emit:
+        emit(
+            ActivityEvent(
+                type="channel_outbound",
+                message=f"{user.name} replied via {msg.channel}",
+                actor=f"{user.name}'s Pod",
+                metadata=outbound.metadata,
+            )
+        )
+
+    return outbound
+
+
+def pod_result_from_outbound(outbound: OutboundMessage) -> dict[str, Any]:
+    """Shape OutboundMessage for web JSON responses."""
+    return {
+        "role": "pod",
+        "content": outbound.text,
+        "metadata": outbound.metadata,
+    }

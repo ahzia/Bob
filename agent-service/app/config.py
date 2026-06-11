@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     use_adk: bool = True
     cors_origins: str = "http://localhost:3000"
 
+    slack_bot_token: str = ""
+    slack_signing_secret: str = ""
+    slack_enabled: bool = False
+    slack_team_id: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

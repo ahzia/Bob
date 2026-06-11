@@ -86,6 +86,9 @@ def handle_pod_message(
     *,
     user_id: str,
     message: str,
+    channel: str = "web_pod",
+    thread_ref: str | None = None,
+    external_id: str | None = None,
     emit: EmitCallback | None = None,
 ) -> dict[str, Any]:
     if settings.use_adk:
@@ -97,6 +100,9 @@ def handle_pod_message(
                 reasoning,
                 user_id=user_id,
                 message=message,
+                channel=channel,
+                thread_ref=thread_ref,
+                external_id=external_id,
                 emit=emit,
             )
         except Exception as exc:
@@ -116,6 +122,9 @@ def handle_pod_message(
         reasoning,
         user_id=user_id,
         message=message,
+        channel=channel,
+        thread_ref=thread_ref,
+        external_id=external_id,
         emit=emit,
     )
 
@@ -126,6 +135,9 @@ def _handle_pod_message_legacy(
     *,
     user_id: str,
     message: str,
+    channel: str = "web_pod",
+    thread_ref: str | None = None,
+    external_id: str | None = None,
     emit: EmitCallback | None = None,
 ) -> dict[str, Any]:
     user = memory.get_user(user_id)
@@ -137,7 +149,9 @@ def _handle_pod_message_legacy(
         raise ValueError("Message cannot be empty")
 
     private_ctx = load_private_context(memory, user_id)
-    memory.save_pod_message(user_id, "user", text)
+    memory.save_pod_message(
+        user_id, "user", text, channel=channel, thread_ref=thread_ref, external_id=external_id
+    )
 
     if emit:
         emit(
@@ -176,7 +190,7 @@ def _handle_pod_message_legacy(
             reasoning,
             user_id=user_id,
             text=text,
-            channel="pod_chat",
+            channel=channel,
             emit=emit,
         )
         extraction = result.get("extraction")
@@ -236,13 +250,16 @@ def _handle_pod_message_legacy(
 
     metadata = {
         "intent": intent,
+        "channel": channel,
         "routed_to": "company_brain" if intent != "chat" else "pod_only",
         "trace": trace,
         "extraction": extraction,
         "brain_answer": brain_answer,
         "private_memory_keys": list(private_ctx.keys()),
     }
-    msg_id = memory.save_pod_message(user_id, "pod", pod_content, metadata)
+    msg_id = memory.save_pod_message(
+        user_id, "pod", pod_content, metadata, channel=channel, thread_ref=thread_ref
+    )
 
     if emit:
         emit(

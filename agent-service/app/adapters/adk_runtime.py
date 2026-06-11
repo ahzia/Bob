@@ -135,6 +135,9 @@ def run_pod_agent(
     *,
     user_id: str,
     message: str,
+    channel: str = "web_pod",
+    thread_ref: str | None = None,
+    external_id: str | None = None,
     emit: EmitCallback | None = None,
 ) -> dict[str, Any]:
     """Run per-user ADK LlmAgent; returns same shape as handle_pod_message."""
@@ -146,19 +149,28 @@ def run_pod_agent(
     if not text:
         raise ValueError("Message cannot be empty")
 
-    memory.save_pod_message(user_id, "user", text)
+    memory.save_pod_message(
+        user_id, "user", text, channel=channel, thread_ref=thread_ref, external_id=external_id
+    )
     if emit:
         emit(
             ActivityEvent(
                 type="pod_message",
                 message=f"{user['name']}'s Agent Pod received a message (ADK)",
                 actor=user["name"],
-                metadata={"framework": "google-adk"},
+                metadata={"framework": "google-adk", "channel": channel},
             )
         )
 
     _ensure_adk_credentials()
-    ctx = PodRunContext(memory=memory, reasoning=reasoning, user_id=user_id, user=user, emit=emit)
+    ctx = PodRunContext(
+        memory=memory,
+        reasoning=reasoning,
+        user_id=user_id,
+        user=user,
+        channel=channel,
+        emit=emit,
+    )
     trace = [
         f"{user['name']}'s ADK Agent Pod received your message",
         f"Model: {settings.gemini_flash_model}",
@@ -193,6 +205,7 @@ def run_pod_agent(
 
     metadata = {
         "intent": intent,
+        "channel": channel,
         "routed_to": ctx.routed_to,
         "framework": "google-adk",
         "agent_name": f"pod_{user_id}",
@@ -202,7 +215,9 @@ def run_pod_agent(
         "brain_answer": ctx.brain_answer,
         "event_count": len(events),
     }
-    msg_id = memory.save_pod_message(user_id, "pod", pod_content, metadata)
+    msg_id = memory.save_pod_message(
+        user_id, "pod", pod_content, metadata, channel=channel, thread_ref=thread_ref
+    )
 
     if emit:
         emit(

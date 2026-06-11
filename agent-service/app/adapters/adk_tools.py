@@ -22,6 +22,7 @@ class PodRunContext:
     reasoning: ReasoningProvider
     user_id: str
     user: dict[str, Any]
+    channel: str = "web_pod"
     emit: EmitCallback | None = None
     tools_called: list[str] = field(default_factory=list)
     brain_result: dict[str, Any] = field(default_factory=dict)
@@ -80,7 +81,7 @@ def share_work_update(update_text: str) -> str:
         ctx.reasoning,
         user_id=ctx.user_id,
         text=update_text.strip(),
-        channel="pod_chat",
+        channel=ctx.channel,
         emit=ctx.emit,
     )
     ctx.brain_result = result

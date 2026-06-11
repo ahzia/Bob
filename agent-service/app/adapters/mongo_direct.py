@@ -82,8 +82,15 @@ class MongoMemoryStore:
     def _agent_memories(self):
         return self._db["agent_memories"]
 
+    def _channel_events(self):
+        return self._db["channel_events"]
+
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         doc = self._users().find_one({"_id": _oid(user_id)})
+        return _serialize(doc) if doc else None
+
+    def get_user_by_slack_id(self, slack_user_id: str) -> dict[str, Any] | None:
+        doc = self._users().find_one({"slack_user_id": slack_user_id})
         return _serialize(doc) if doc else None
 
     def list_users(self) -> list[dict[str, Any]]:
@@ -445,18 +452,53 @@ class MongoMemoryStore:
         role: str,
         content: str,
         metadata: dict[str, Any] | None = None,
+        *,
+        channel: str | None = None,
+        thread_ref: str | None = None,
+        external_id: str | None = None,
     ) -> str:
         now = _now()
-        result = self._conversations().insert_one(
-            {
-                "user_id": _oid(user_id),
-                "role": role,
-                "content": content,
-                "metadata": metadata or {},
-                "created_at": now,
-            }
-        )
+        doc: dict[str, Any] = {
+            "user_id": _oid(user_id),
+            "role": role,
+            "content": content,
+            "metadata": metadata or {},
+            "created_at": now,
+        }
+        if channel:
+            doc["channel"] = channel
+        if thread_ref:
+            doc["thread_ref"] = thread_ref
+        if external_id:
+            doc["external_id"] = external_id
+        result = self._conversations().insert_one(doc)
         return str(result.inserted_id)
+
+    def is_channel_event_processed(self, event_id: str) -> bool:
+        return self._channel_events().find_one({"event_id": event_id}) is not None
+
+    def mark_channel_event_processed(
+        self,
+        event_id: str,
+        *,
+        channel: str,
+        external_id: str | None = None,
+        status: str = "ok",
+    ) -> None:
+        now = _now()
+        self._channel_events().update_one(
+            {"event_id": event_id},
+            {
+                "$set": {
+                    "channel": channel,
+                    "external_id": external_id,
+                    "status": status,
+                    "processed_at": now,
+                },
+                "$setOnInsert": {"event_id": event_id, "created_at": now},
+            },
+            upsert=True,
+        )
 
     def list_pod_messages(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]:
         return [

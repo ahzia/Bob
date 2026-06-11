@@ -4,16 +4,19 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.channels.service import handle_inbound
+from app.channels.slack.router import router as slack_router
+from app.channels.types import InboundMessage
 from app.config import settings
 from app.core.brain import ask_company_brain
 from app.core.pipeline import ingest_update
-from app.core.pod_agent import handle_pod_message
 from app.core.workers.blocker_monitor import run_blocker_monitor
 from app.core.demo_replay import get_replay_status, start_demo_replay
 from app.adapters.mongo_mcp import check_mcp_connection
 from app.services import emit_activity, get_memory, get_reasoning, mcp_status
 
 app = FastAPI(title="BOB Agent Service", version="0.1.0")
+app.include_router(slack_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -69,6 +72,8 @@ def health(refresh_mcp: bool = False) -> dict[str, Any]:
         "demo_fallback": settings.use_demo_fallback,
         "use_mcp": settings.use_mcp,
         "use_adk": settings.use_adk,
+        "slack_enabled": settings.slack_enabled,
+        "slack_configured": bool(settings.slack_bot_token and settings.slack_signing_secret),
     }
 
 
@@ -202,13 +207,23 @@ def list_agents() -> dict[str, Any]:
 @app.post("/api/pod/chat")
 def pod_chat(body: PodChatRequest) -> dict[str, Any]:
     try:
-        return handle_pod_message(
+        inbound = InboundMessage(
+            channel="web_pod",
+            channel_user_ref=body.user_id,
+            text=body.message,
+        )
+        outbound = handle_inbound(
             get_memory(),
             get_reasoning(),
-            user_id=body.user_id,
-            message=body.message,
+            inbound,
             emit=emit_activity,
         )
+        return {
+            "message_id": outbound.metadata.get("message_id", ""),
+            "role": "pod",
+            "content": outbound.text,
+            "metadata": outbound.metadata,
+        }
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
