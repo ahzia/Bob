@@ -35,21 +35,27 @@ def _ensure_adk_credentials() -> None:
         os.environ.setdefault("GOOGLE_CLOUD_LOCATION", settings.google_cloud_location)
 
 
-def _pod_instruction(user: dict[str, Any]) -> str:
+def _pod_instruction(user: dict[str, Any], channel: str = "web_pod") -> str:
+    external = channel.startswith("slack")
+    voice = (
+        "Speak as BOB in first person. Never mention Agent Pod, Company Brain, MongoDB, tools, or routing.\n"
+        if external
+        else ""
+    )
     return (
-        f"You are {user['name']}'s personal Agent Pod in BOB (Business Operations Brain). "
-        f"Role: {user.get('role', 'employee')}. Persona: {user.get('persona', 'employee')}.\n\n"
-        "You have private memory and company-wide tools. Decide what to do:\n"
-        "- Greetings and casual chat: answer warmly using recall_private_memory if helpful. "
-        "Do NOT call share_work_update or ask_company_brain.\n"
+        f"You are BOB, the workplace assistant for {user['name']} ({user.get('role', 'employee')}).\n\n"
+        f"{voice}"
+        "Use your tools silently to decide what to do:\n"
+        "- Greetings / casual chat: use recall_private_memory if helpful; do NOT call share_work_update "
+        "or ask_company_brain.\n"
         "- Work progress, blockers, completions: call share_work_update with the user's message.\n"
-        "- Questions about company status, blockers, projects, teammates: call ask_company_brain.\n"
-        "- Before updates or questions, optionally call recall_private_memory or list_my_open_tasks.\n\n"
+        "- Team/project/status questions: call ask_company_brain.\n"
+        "- Optionally recall_private_memory or list_my_open_tasks before acting.\n\n"
         "Rules:\n"
         "- Never invent facts not returned by tools.\n"
         "- Never expose another person's private data.\n"
-        "- Reply in 2-4 friendly sentences summarizing what you did and the outcome.\n"
-        "- Plain text only. No JSON in your final reply."
+        "- Final reply: 2-4 friendly sentences with outcomes only (what was logged, blockers, answers).\n"
+        "- Plain text only. No JSON."
     )
 
 
@@ -58,11 +64,11 @@ def _session_service() -> InMemorySessionService:
     return InMemorySessionService()
 
 
-def _build_agent(user: dict[str, Any]) -> LlmAgent:
+def _build_agent(user: dict[str, Any], channel: str = "web_pod") -> LlmAgent:
     return LlmAgent(
         name=f"pod_{user['id']}",
         model=settings.gemini_flash_model,
-        instruction=_pod_instruction(user),
+        instruction=_pod_instruction(user, channel),
         tools=POD_TOOLS,
     )
 
@@ -111,7 +117,7 @@ async def _run_async(
     ctx: PodRunContext,
 ) -> tuple[str, list[Any]]:
     set_pod_context(ctx)
-    agent = _build_agent(user)
+    agent = _build_agent(user, ctx.channel)
     runner = Runner(
         app_name=APP_NAME,
         agent=agent,
@@ -215,22 +221,9 @@ def run_pod_agent(
         "brain_answer": ctx.brain_answer,
         "event_count": len(events),
     }
-    msg_id = memory.save_pod_message(
-        user_id, "pod", pod_content, metadata, channel=channel, thread_ref=thread_ref
-    )
-
-    if emit:
-        emit(
-            ActivityEvent(
-                type="pod_reply",
-                message=f"ADK Agent Pod replied to {user['name']}",
-                actor=f"{user['name']}'s Pod",
-                metadata={"intent": intent, "tools": ctx.tools_called, "message_id": msg_id},
-            )
-        )
 
     return {
-        "message_id": msg_id,
+        "message_id": "",
         "role": "pod",
         "content": pod_content,
         "metadata": metadata,

@@ -40,12 +40,15 @@ def _team_allowed(team_id: str) -> bool:
     return team_id == settings.slack_team_id
 
 
+def _slack_message_key(inbound, team_id: str) -> str:
+    channel_id = inbound.metadata.get("channel_id", "")
+    external = inbound.external_id or inbound.thread_ref or ""
+    return f"{team_id}:{channel_id}:{inbound.channel_user_ref}:{external}"
+
+
 async def _process_event_payload(payload: dict) -> None:
     event_id = payload.get("event_id")
     memory = get_memory()
-
-    if event_id and memory.is_channel_event_processed(event_id):
-        return
 
     parsed = parse_slack_event(payload)
     if not parsed:
@@ -57,22 +60,37 @@ async def _process_event_payload(payload: dict) -> None:
         logger.warning("Ignoring Slack event from team %s", team_id)
         return
 
-    outbound = handle_inbound(memory, get_reasoning(), inbound, emit=emit_activity)
+    message_key = _slack_message_key(inbound, team_id)
+    if not memory.try_claim_slack_delivery(message_key, event_id=event_id):
+        logger.info("Skipping duplicate Slack delivery: %s", message_key)
+        return
 
-    if inbound.delivery_target:
-        await post_message(
-            inbound.delivery_target,
-            outbound.text,
-            thread_ts=inbound.thread_ref,
-        )
+    try:
+        outbound = handle_inbound(memory, get_reasoning(), inbound, emit=emit_activity)
 
-    if event_id:
+        if inbound.delivery_target:
+            await post_message(
+                inbound.delivery_target,
+                outbound.text,
+                thread_ts=inbound.thread_ref,
+            )
+
         memory.mark_channel_event_processed(
-            event_id,
+            event_id or message_key,
             channel=inbound.channel,
             external_id=inbound.external_id,
+            message_key=message_key,
             status="ok",
         )
+    except Exception:
+        memory.mark_channel_event_processed(
+            event_id or message_key,
+            channel=inbound.channel,
+            external_id=inbound.external_id,
+            message_key=message_key,
+            status="error",
+        )
+        raise
 
 
 async def _process_slash_command(form: dict[str, str]) -> None:
@@ -82,6 +100,12 @@ async def _process_slash_command(form: dict[str, str]) -> None:
 
     team_id = inbound.metadata.get("team_id", "")
     if not _team_allowed(team_id):
+        return
+
+    trigger_id = form.get("trigger_id", "")
+    message_key = f"slash:{team_id}:{trigger_id}" if trigger_id else ""
+    if message_key and not get_memory().try_claim_slack_delivery(message_key):
+        logger.info("Skipping duplicate slash command: %s", message_key)
         return
 
     outbound = handle_inbound(get_memory(), get_reasoning(), inbound, emit=emit_activity)

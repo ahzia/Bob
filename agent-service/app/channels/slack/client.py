@@ -19,7 +19,7 @@ async def post_message(
     if not settings.slack_bot_token:
         raise RuntimeError("SLACK_BOT_TOKEN not configured")
 
-    payload: dict[str, Any] = {"channel": channel, "text": text}
+    payload: dict[str, Any] = {"channel": channel, "text": text, "mrkdwn": True}
     if thread_ts:
         payload["thread_ts"] = thread_ts
 

@@ -16,7 +16,7 @@ export function RoutingTrace({ trace }: { trace: string[] }) {
         )}
         aria-expanded={open}
       >
-        {open ? "Hide routing" : "Show routing"} — Pod → Company Brain → MongoDB
+        {open ? "Hide routing" : "Show routing"} — how BOB processed this
       </button>
       {open && (
         <ol className="mt-2 space-y-1 border-l-2 border-primary/40 pl-3 text-muted-foreground">

@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { RoutingGraph } from "@/components/routing/RoutingGraph";
 import {
   getActivity,
   getDashboard,
   getDemoReplayStatus,
   runBlockerMonitor,
   startDemoReplay,
+  type ActivityEvent,
   type DemoReplayStatus,
 } from "@/lib/api";
 
@@ -22,7 +24,7 @@ function formatDeadline(value?: string) {
 
 export default function DashboardPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof getDashboard>> | null>(null);
-  const [events, setEvents] = useState<{ message: string; actor?: string; type: string }[]>([]);
+  const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [error, setError] = useState("");
   const [scanning, setScanning] = useState(false);
   const [replaying, setReplaying] = useState(false);
@@ -104,13 +106,17 @@ export default function DashboardPage() {
     );
   }
 
+  const latestRouting = events.find(
+    (e) => e.type === "routing_trace" && e.metadata?.routing_graph
+  );
+
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold text-balance">Mission Control</h1>
           <p className="text-muted-foreground">
-            Live company memory — Agent Pod · Company Brain · Worker Agents
+            Live company memory — user-facing BOB · internal routing graph below
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -127,6 +133,20 @@ export default function DashboardPage() {
         <p className="text-sm text-muted-foreground" aria-live="polite">
           Demo replay in progress — watch the activity feed update…
         </p>
+      )}
+
+      {latestRouting?.metadata?.routing_graph && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Live routing</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Internal path for the latest message — not shown to users in Slack
+            </p>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <RoutingGraph graph={latestRouting.metadata.routing_graph} />
+          </CardContent>
+        </Card>
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">

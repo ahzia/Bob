@@ -477,25 +477,50 @@ class MongoMemoryStore:
     def is_channel_event_processed(self, event_id: str) -> bool:
         return self._channel_events().find_one({"event_id": event_id}) is not None
 
+    def try_claim_slack_delivery(self, message_key: str, *, event_id: str | None = None) -> bool:
+        """Atomically claim a Slack message/event so retries do not double-reply."""
+        now = _now()
+        result = self._channel_events().update_one(
+            {"message_key": message_key},
+            {
+                "$setOnInsert": {
+                    "message_key": message_key,
+                    "event_id": event_id,
+                    "status": "processing",
+                    "created_at": now,
+                }
+            },
+            upsert=True,
+        )
+        return result.upserted_id is not None
+
     def mark_channel_event_processed(
         self,
         event_id: str,
         *,
         channel: str,
         external_id: str | None = None,
+        message_key: str | None = None,
         status: str = "ok",
     ) -> None:
         now = _now()
+        query: dict[str, Any]
+        if message_key:
+            query = {"message_key": message_key}
+        else:
+            query = {"event_id": event_id}
         self._channel_events().update_one(
-            {"event_id": event_id},
+            query,
             {
                 "$set": {
+                    "event_id": event_id,
                     "channel": channel,
                     "external_id": external_id,
+                    "message_key": message_key,
                     "status": status,
                     "processed_at": now,
                 },
-                "$setOnInsert": {"event_id": event_id, "created_at": now},
+                "$setOnInsert": {"created_at": now},
             },
             upsert=True,
         )

@@ -79,12 +79,12 @@ export default function PodChatPage() {
       <header className="mb-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold text-balance">Agent Pod</h1>
+            <h1 className="text-2xl font-bold text-balance">Talk to BOB</h1>
             <p className="text-sm text-muted-foreground">
-              Your ADK Agent Pod decides when to use private memory, share updates, or ask the Company Brain.
+              Chat with BOB — expand &quot;Show routing&quot; on replies to see how messages flow internally.
             </p>
           </div>
-          <Badge className="bg-accent text-accent-foreground">ADK Pod → Brain → Atlas</Badge>
+          <Badge className="bg-accent text-accent-foreground">BOB</Badge>
         </div>
 
         {users.length > 0 && (
@@ -138,10 +138,10 @@ export default function PodChatPage() {
           {loading && (
             <div className="flex gap-3">
               <div className="flex size-8 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
-                Pod
+                BOB
               </div>
               <div className="rounded-2xl rounded-tl-md border border-border bg-muted px-4 py-2.5 text-sm text-muted-foreground">
-                Agent deciding…
+                BOB is thinking…
               </div>
             </div>
           )}

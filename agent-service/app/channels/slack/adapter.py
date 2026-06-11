@@ -13,7 +13,10 @@ def _clean_slack_text(text: str) -> str:
 
 
 def parse_message_im(event: dict[str, Any], team_id: str) -> InboundMessage | None:
-    if event.get("bot_id") or event.get("subtype"):
+    # Ignore bot/app messages (including our own replies echoed back)
+    if event.get("bot_id") or event.get("app_id") or event.get("subtype"):
+        return None
+    if event.get("bot_profile"):
         return None
     text = (event.get("text") or "").strip()
     if not text:

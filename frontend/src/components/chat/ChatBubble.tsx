@@ -18,7 +18,7 @@ export function ChatBubble({ message }: { message: PodMessage }) {
         )}
         aria-hidden="true"
       >
-        {isUser ? "You" : "Pod"}
+        {isUser ? "You" : "BOB"}
       </div>
 
       <div className={cn("min-w-0 max-w-[85%] space-y-2", isUser ? "items-end" : "items-start")}>
@@ -33,7 +33,12 @@ export function ChatBubble({ message }: { message: PodMessage }) {
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
         </div>
 
-        {!isUser && meta?.trace && <RoutingTrace trace={meta.trace} />}
+        {!isUser && meta?.routing_graph?.steps && (
+          <RoutingTrace trace={meta.routing_graph.steps} />
+        )}
+        {!isUser && !meta?.routing_graph?.steps && meta?.trace && (
+          <RoutingTrace trace={meta.trace} />
+        )}
 
         {!isUser && extraction && (
           <div className="flex flex-wrap gap-1.5">

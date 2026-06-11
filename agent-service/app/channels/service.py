@@ -9,8 +9,8 @@ from app.core.pod_agent import handle_pod_message
 from app.core.ports import EmitCallback, MemoryStore, ReasoningProvider
 
 UNKNOWN_USER_REPLY = (
-    "Hi! I don't have your BOB account linked yet. "
-    "Ask your admin to link your Slack member ID to your team profile."
+    "Hi! I'm BOB. I don't have your account linked yet — "
+    "please ask your admin to connect your Slack profile to the team roster."
 )
 
 
@@ -62,7 +62,6 @@ def handle_inbound(
         external_id=msg.external_id,
         emit=emit,
     )
-
     outbound = OutboundMessage(
         text=result["content"],
         thread_ref=msg.thread_ref,
@@ -73,6 +72,7 @@ def handle_inbound(
             "framework": result["metadata"].get("framework"),
             "message_id": result.get("message_id"),
             "channel": msg.channel,
+            "routing_graph": result["metadata"].get("routing_graph"),
         },
     )
 
@@ -80,8 +80,8 @@ def handle_inbound(
         emit(
             ActivityEvent(
                 type="channel_outbound",
-                message=f"{user.name} replied via {msg.channel}",
-                actor=f"{user.name}'s Pod",
+                message=f"BOB replied to {user.name} via {msg.channel}",
+                actor="BOB",
                 metadata=outbound.metadata,
             )
         )

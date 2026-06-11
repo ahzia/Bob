@@ -36,12 +36,14 @@ class MemoryStore(Protocol):
         external_id: str | None = None,
     ) -> str: ...
     def is_channel_event_processed(self, event_id: str) -> bool: ...
+    def try_claim_slack_delivery(self, message_key: str, *, event_id: str | None = None) -> bool: ...
     def mark_channel_event_processed(
         self,
         event_id: str,
         *,
         channel: str,
         external_id: str | None = None,
+        message_key: str | None = None,
         status: str = "ok",
     ) -> None: ...
     def list_pod_messages(self, user_id: str, limit: int = 100) -> list[dict[str, Any]]: ...
@@ -80,6 +82,14 @@ class ReasoningProvider(Protocol):
         user_name: str,
         user_message: str,
         private_context: dict[str, Any] | None = None,
+    ) -> str: ...
+    def polish_user_reply(
+        self,
+        *,
+        raw_reply: str,
+        user_name: str,
+        channel: str,
+        intent: str,
     ) -> str: ...
 
 

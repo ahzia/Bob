@@ -159,6 +159,16 @@ def activity(limit: int = 50) -> dict[str, Any]:
     return {"events": get_memory().list_activity(limit=limit)}
 
 
+@app.get("/api/routing/latest")
+def routing_latest(limit: int = 10) -> dict[str, Any]:
+    """Recent routing graphs for dashboard realtime UI."""
+    events = get_memory().list_activity(limit=limit * 3)
+    traces = [
+        e for e in events if e.get("type") == "routing_trace" and e.get("metadata", {}).get("routing_graph")
+    ]
+    return {"traces": traces[:limit]}
+
+
 @app.get("/api/users")
 def list_users() -> dict[str, Any]:
     return {"users": get_memory().list_users()}

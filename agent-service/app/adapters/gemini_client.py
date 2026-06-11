@@ -135,13 +135,47 @@ class GeminiReasoningProvider:
         focus = (private_context or {}).get("current_focus", {})
         if focus.get("summary"):
             return (
-                f"Hi {user_name}! I'm your Agent Pod. Last we talked about: {focus['summary']}. "
-                "Share a work update or ask me a question about the company."
+                f"Hi {user_name}! I'm BOB. Last time we talked about: {focus['summary']}. "
+                "Share a work update or ask me anything about your team and projects."
             )
         return (
-            f"Hi {user_name}! I'm your personal Agent Pod. "
-            "Tell me what you're working on, or ask a question — I'll route it to the Company Brain when needed."
+            f"Hi {user_name}! I'm BOB — I can help you log work updates, track blockers, "
+            "and answer questions about what's happening on your team. What are you working on?"
         )
+
+    def polish_user_reply(
+        self,
+        *,
+        raw_reply: str,
+        user_name: str,
+        channel: str,
+        intent: str,
+    ) -> str:
+        if settings.use_demo_fallback:
+            from app.channels.presentation import fallback_polish
+
+            return fallback_polish(raw_reply, user_name, intent)
+        try:
+            prompt = _load_prompt("bob_user_voice.md").format(
+                user_name=user_name,
+                channel=channel,
+                intent=intent,
+                draft=raw_reply[:6000],
+            )
+            client = _client()
+            response = client.models.generate_content(
+                model=settings.gemini_flash_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.4),
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text
+        except Exception:
+            pass
+        from app.channels.presentation import fallback_polish
+
+        return fallback_polish(raw_reply, user_name, intent)
 
     def pod_reply(
         self,

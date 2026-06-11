@@ -82,10 +82,17 @@ export async function getDashboard() {
   }>("/api/dashboard");
 }
 
+export type ActivityEvent = {
+  id?: string;
+  type: string;
+  message: string;
+  actor?: string;
+  created_at?: string;
+  metadata?: { routing_graph?: RoutingGraphData; channel?: string };
+};
+
 export async function getActivity() {
-  return request<{ events: { id: string; type: string; message: string; actor?: string; created_at?: string }[] }>(
-    "/api/activity"
-  );
+  return request<{ events: ActivityEvent[] }>("/api/activity");
 }
 
 export async function runBlockerMonitor() {
@@ -110,10 +117,19 @@ export async function getDemoReplayStatus() {
   return request<DemoReplayStatus>("/api/demo/replay/status");
 }
 
+export type RoutingGraphData = {
+  nodes: { id: string; label: string; type: string }[];
+  edges: { from: string; to: string; label: string; active?: boolean }[];
+  steps?: string[];
+  channel?: string;
+  intent?: string;
+};
+
 export type PodMessageMetadata = {
   intent?: "update" | "question" | "chat";
   routed_to?: string;
   trace?: string[];
+  routing_graph?: RoutingGraphData;
   extraction?: Extraction;
   brain_answer?: {
     answer: string;

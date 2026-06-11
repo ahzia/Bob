@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from app.channels.presentation import finalize_pod_result
 from app.config import settings
 from app.core.agent_memory import (
     load_private_context,
@@ -91,11 +92,12 @@ def handle_pod_message(
     external_id: str | None = None,
     emit: EmitCallback | None = None,
 ) -> dict[str, Any]:
+    result: dict[str, Any] | None = None
     if settings.use_adk:
         try:
             from app.adapters.adk_runtime import run_pod_agent
 
-            return run_pod_agent(
+            result = run_pod_agent(
                 memory,
                 reasoning,
                 user_id=user_id,
@@ -112,12 +114,13 @@ def handle_pod_message(
                     ActivityEvent(
                         type="pod_fallback",
                         message=f"ADK failed, using keyword router: {exc}",
-                        actor=user["name"] if user else "Pod",
+                        actor=user["name"] if user else "BOB",
                         metadata={"error": str(exc)},
                     )
                 )
 
-    return _handle_pod_message_legacy(
+    if result is None:
+        result = _handle_pod_message_legacy(
         memory,
         reasoning,
         user_id=user_id,
@@ -126,7 +129,49 @@ def handle_pod_message(
         thread_ref=thread_ref,
         external_id=external_id,
         emit=emit,
+        )
+
+    user = memory.get_user(user_id)
+    if not user:
+        return result
+
+    result = finalize_pod_result(result, reasoning, user_name=user["name"], channel=channel)
+    msg_id = memory.save_pod_message(
+        user_id,
+        "pod",
+        result["content"],
+        result["metadata"],
+        channel=channel,
+        thread_ref=thread_ref,
     )
+    result["message_id"] = msg_id
+
+    if emit:
+        emit(
+            ActivityEvent(
+                type="pod_reply",
+                message=f"BOB replied to {user['name']}",
+                actor="BOB",
+                metadata={
+                    "intent": result["metadata"].get("intent"),
+                    "message_id": msg_id,
+                    "routing_graph": result["metadata"].get("routing_graph"),
+                    "channel": channel,
+                },
+            )
+        )
+        graph = result["metadata"].get("routing_graph")
+        if graph:
+            emit(
+                ActivityEvent(
+                    type="routing_trace",
+                    message=f"Message routed for {user['name']}",
+                    actor="BOB",
+                    metadata={"routing_graph": graph, "channel": channel},
+                )
+            )
+
+    return result
 
 
 def _handle_pod_message_legacy(
@@ -257,22 +302,8 @@ def _handle_pod_message_legacy(
         "brain_answer": brain_answer,
         "private_memory_keys": list(private_ctx.keys()),
     }
-    msg_id = memory.save_pod_message(
-        user_id, "pod", pod_content, metadata, channel=channel, thread_ref=thread_ref
-    )
-
-    if emit:
-        emit(
-            ActivityEvent(
-                type="pod_reply",
-                message=f"Agent Pod replied to {user['name']}",
-                actor=f"{user['name']}'s Pod",
-                metadata={"intent": intent, "message_id": msg_id},
-            )
-        )
-
     return {
-        "message_id": msg_id,
+        "message_id": "",
         "role": "pod",
         "content": pod_content,
         "metadata": metadata,
