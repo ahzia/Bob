@@ -159,14 +159,24 @@ def activity(limit: int = 50) -> dict[str, Any]:
     return {"events": get_memory().list_activity(limit=limit)}
 
 
+@app.get("/api/routing/traces")
+def list_routing_traces(limit: int = 15) -> dict[str, Any]:
+    """Live routing traces with step-by-step timeline."""
+    return {"traces": get_memory().list_routing_traces(limit=min(limit, 50))}
+
+
+@app.get("/api/routing/traces/{trace_id}")
+def get_routing_trace(trace_id: str) -> dict[str, Any]:
+    trace = get_memory().get_routing_trace(trace_id)
+    if not trace:
+        raise HTTPException(404, "Routing trace not found")
+    return {"trace": trace}
+
+
 @app.get("/api/routing/latest")
 def routing_latest(limit: int = 10) -> dict[str, Any]:
     """Recent routing graphs for dashboard realtime UI."""
-    events = get_memory().list_activity(limit=limit * 3)
-    traces = [
-        e for e in events if e.get("type") == "routing_trace" and e.get("metadata", {}).get("routing_graph")
-    ]
-    return {"traces": traces[:limit]}
+    return {"traces": get_memory().list_routing_traces(limit=min(limit, 20))}
 
 
 @app.get("/api/users")

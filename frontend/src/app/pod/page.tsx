@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ChatInput } from "@/components/chat/ChatInput";
@@ -20,6 +21,7 @@ export default function PodChatPage() {
   const [messages, setMessages] = useState<PodMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [lastTraceId, setLastTraceId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const loadHistory = useCallback(async () => {
@@ -64,6 +66,7 @@ export default function PodChatPage() {
         created_at: new Date().toISOString(),
       };
       setMessages((prev) => [...prev.filter((m) => m.id !== optimistic.id), optimistic, podMsg]);
+      setLastTraceId(reply.metadata?.trace_id ?? null);
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
       setError(err instanceof Error ? err.message : "Failed to send message.");
@@ -81,10 +84,24 @@ export default function PodChatPage() {
           <div>
             <h1 className="text-2xl font-bold text-balance">Talk to BOB</h1>
             <p className="text-sm text-muted-foreground">
-              Chat with BOB — expand &quot;Show routing&quot; on replies to see how messages flow internally.
+              Chat with BOB — open{" "}
+              <Link href="/routing" className="font-medium text-primary hover:underline">
+                Live Graph
+              </Link>{" "}
+              to watch routing in real time.
             </p>
           </div>
-          <Badge className="bg-accent text-accent-foreground">BOB</Badge>
+          <div className="flex items-center gap-2">
+            {lastTraceId && (
+              <Link
+                href={`/routing?trace=${lastTraceId}`}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View last route →
+              </Link>
+            )}
+            <Badge className="bg-accent text-accent-foreground">BOB</Badge>
+          </div>
         </div>
 
         {users.length > 0 && (

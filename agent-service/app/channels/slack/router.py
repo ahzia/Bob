@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from app.channels.service import handle_inbound
 from app.channels.slack.adapter import parse_slack_event, parse_slash_command
 from app.channels.slack.client import post_message, post_response_url
+from app.channels.slack.dedup import SlackClaimDecision, build_dedup_context
 from app.channels.slack.verify import verify_slack_signature
 from app.config import settings
 from app.services import emit_activity, get_memory, get_reasoning
@@ -40,12 +41,6 @@ def _team_allowed(team_id: str) -> bool:
     return team_id == settings.slack_team_id
 
 
-def _slack_message_key(inbound, team_id: str) -> str:
-    channel_id = inbound.metadata.get("channel_id", "")
-    external = inbound.external_id or inbound.thread_ref or ""
-    return f"{team_id}:{channel_id}:{inbound.channel_user_ref}:{external}"
-
-
 async def _process_event_payload(payload: dict) -> None:
     event_id = payload.get("event_id")
     memory = get_memory()
@@ -60,35 +55,77 @@ async def _process_event_payload(payload: dict) -> None:
         logger.warning("Ignoring Slack event from team %s", team_id)
         return
 
-    message_key = _slack_message_key(inbound, team_id)
-    if not memory.try_claim_slack_delivery(message_key, event_id=event_id):
-        logger.info("Skipping duplicate Slack delivery: %s", message_key)
+    event = payload.get("event") or {}
+    channel_id = inbound.metadata.get("channel_id", "")
+    message_ts = str(event.get("ts") or inbound.thread_ref or inbound.external_id or "")
+
+    dedup = build_dedup_context(
+        team_id=team_id,
+        channel_id=channel_id,
+        slack_user_id=inbound.channel_user_ref,
+        text=inbound.text,
+        message_ts=message_ts,
+        event_id=event_id,
+    )
+
+    try:
+        decision = memory.claim_slack_inbound(
+            event_id=dedup.event_id,
+            message_key=dedup.message_key,
+            content_fingerprint=dedup.content_fingerprint,
+            inbound_text=dedup.inbound_text,
+        )
+    except Exception:
+        logger.exception("Slack dedup claim failed for %s", dedup.message_key)
+        raise
+
+    if decision != SlackClaimDecision.CLAIMED.value:
+        logger.info(
+            "Skipping Slack delivery (%s) key=%s event_id=%s",
+            decision,
+            dedup.message_key,
+            event_id,
+        )
         return
 
+    reply_posted = False
     try:
         outbound = handle_inbound(memory, get_reasoning(), inbound, emit=emit_activity)
 
         if inbound.delivery_target:
-            await post_message(
+            slack_result = await post_message(
                 inbound.delivery_target,
                 outbound.text,
                 thread_ts=inbound.thread_ref,
             )
+            if not slack_result.get("ok"):
+                raise RuntimeError(
+                    f"Slack chat.postMessage failed: {slack_result.get('error', 'unknown')}"
+                )
+            reply_posted = True
 
         memory.mark_channel_event_processed(
-            event_id or message_key,
+            event_id or dedup.message_key,
             channel=inbound.channel,
-            external_id=inbound.external_id,
-            message_key=message_key,
+            external_id=message_ts,
+            message_key=dedup.message_key,
             status="ok",
+            content_fingerprint=dedup.content_fingerprint,
+            inbound_text=dedup.inbound_text,
+            reply_text=outbound.text,
+            reply_posted=True,
         )
     except Exception:
+        logger.exception("Slack event processing failed for %s", dedup.message_key)
         memory.mark_channel_event_processed(
-            event_id or message_key,
+            event_id or dedup.message_key,
             channel=inbound.channel,
-            external_id=inbound.external_id,
-            message_key=message_key,
+            external_id=message_ts,
+            message_key=dedup.message_key,
             status="error",
+            content_fingerprint=dedup.content_fingerprint,
+            inbound_text=dedup.inbound_text,
+            reply_posted=reply_posted,
         )
         raise
 
@@ -104,17 +141,56 @@ async def _process_slash_command(form: dict[str, str]) -> None:
 
     trigger_id = form.get("trigger_id", "")
     message_key = f"slash:{team_id}:{trigger_id}" if trigger_id else ""
-    if message_key and not get_memory().try_claim_slack_delivery(message_key):
-        logger.info("Skipping duplicate slash command: %s", message_key)
+    if not message_key:
         return
 
-    outbound = handle_inbound(get_memory(), get_reasoning(), inbound, emit=emit_activity)
+    decision = get_memory().claim_slack_inbound(
+        event_id=trigger_id or None,
+        message_key=message_key,
+        content_fingerprint=message_key,
+        inbound_text=inbound.text,
+    )
+    if decision != SlackClaimDecision.CLAIMED.value:
+        logger.info("Skipping duplicate slash command: %s (%s)", message_key, decision)
+        return
 
-    response_url = inbound.metadata.get("response_url")
-    if response_url:
-        await post_response_url(response_url, outbound.text)
-    elif inbound.delivery_target:
-        await post_message(inbound.delivery_target, outbound.text)
+    reply_posted = False
+    memory = get_memory()
+    try:
+        outbound = handle_inbound(memory, get_reasoning(), inbound, emit=emit_activity)
+
+        response_url = inbound.metadata.get("response_url")
+        if response_url:
+            await post_response_url(response_url, outbound.text)
+            reply_posted = True
+        elif inbound.delivery_target:
+            slack_result = await post_message(inbound.delivery_target, outbound.text)
+            if not slack_result.get("ok"):
+                raise RuntimeError(
+                    f"Slack chat.postMessage failed: {slack_result.get('error', 'unknown')}"
+                )
+            reply_posted = True
+
+        memory.mark_channel_event_processed(
+            trigger_id or message_key,
+            channel=inbound.channel,
+            message_key=message_key,
+            status="ok",
+            inbound_text=inbound.text,
+            reply_text=outbound.text,
+            reply_posted=reply_posted,
+        )
+    except Exception:
+        logger.exception("Slash command failed for %s", message_key)
+        memory.mark_channel_event_processed(
+            trigger_id or message_key,
+            channel=inbound.channel,
+            message_key=message_key,
+            status="error",
+            inbound_text=inbound.text,
+            reply_posted=reply_posted,
+        )
+        raise
 
 
 @router.get("/health")

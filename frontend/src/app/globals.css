@@ -169,4 +169,90 @@
     clip: auto;
     white-space: normal;
   }
+
+  /* Live routing graph animations */
+  @keyframes routing-pulse {
+    0% {
+      r: 28;
+      opacity: 0.7;
+    }
+    70% {
+      r: 40;
+      opacity: 0;
+    }
+    100% {
+      r: 40;
+      opacity: 0;
+    }
+  }
+
+  @keyframes routing-dash {
+    to {
+      stroke-dashoffset: -20;
+    }
+  }
+
+  @keyframes routing-live-blink {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.4;
+      transform: scale(0.85);
+    }
+  }
+
+  @keyframes routing-step-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes routing-expand-in {
+    from {
+      opacity: 0;
+      max-height: 0;
+    }
+    to {
+      opacity: 1;
+      max-height: 500px;
+    }
+  }
+
+  @keyframes routing-glow-pulse {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgb(99 102 241 / 0.15);
+    }
+    50% {
+      box-shadow: 0 0 0 4px rgb(99 102 241 / 0.08);
+    }
+  }
+
+  .routing-live-dot {
+    animation: routing-live-blink 1.2s ease-in-out infinite;
+  }
+
+  .routing-step-enter {
+    animation: routing-step-in 0.35s ease-out both;
+  }
+
+  .routing-step-active .routing-pulse-dot {
+    animation: routing-live-blink 1s ease-in-out infinite;
+  }
+
+  .routing-expand {
+    animation: routing-expand-in 0.25s ease-out both;
+  }
+
+  .routing-glow {
+    animation: routing-glow-pulse 2s ease-in-out infinite;
+  }
 }

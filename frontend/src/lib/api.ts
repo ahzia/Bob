@@ -125,9 +125,46 @@ export type RoutingGraphData = {
   intent?: string;
 };
 
+export type RoutingStep = {
+  id: string;
+  at: string;
+  phase: string;
+  node: string;
+  title: string;
+  detail?: string;
+  status: "done" | "active" | "error";
+  request?: unknown;
+  response?: unknown;
+};
+
+export type RoutingTrace = {
+  id: string;
+  status: "running" | "complete" | "error";
+  user_id: string;
+  user_name: string;
+  channel: string;
+  message: string;
+  reply?: string | null;
+  started_at: string;
+  updated_at: string;
+  active_node: string;
+  active_step_id?: string | null;
+  steps: RoutingStep[];
+  graph?: RoutingGraphData | null;
+};
+
+export async function getRoutingTraces(limit = 15) {
+  return request<{ traces: RoutingTrace[] }>(`/api/routing/traces?limit=${limit}`);
+}
+
+export async function getRoutingTrace(traceId: string) {
+  return request<{ trace: RoutingTrace }>(`/api/routing/traces/${encodeURIComponent(traceId)}`);
+}
+
 export type PodMessageMetadata = {
   intent?: "update" | "question" | "chat";
   routed_to?: string;
+  trace_id?: string;
   trace?: string[];
   routing_graph?: RoutingGraphData;
   extraction?: Extraction;

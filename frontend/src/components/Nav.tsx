@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 const links = [
   { href: "/", label: "Home" },
   { href: "/pod", label: "Agent Pod" },
+  { href: "/routing", label: "Live Graph" },
   { href: "/update", label: "Submit Update" },
   { href: "/brain", label: "Company Brain" },
   { href: "/dashboard", label: "Dashboard" },

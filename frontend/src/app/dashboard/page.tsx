@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
-import { RoutingGraph } from "@/components/routing/RoutingGraph";
+import Link from "next/link";
+import { LiveRoutingPanel } from "@/components/routing/LiveRoutingPanel";
 import {
   getActivity,
   getDashboard,
@@ -106,10 +107,6 @@ export default function DashboardPage() {
     );
   }
 
-  const latestRouting = events.find(
-    (e) => e.type === "routing_trace" && e.metadata?.routing_graph
-  );
-
   return (
     <div className="space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -135,19 +132,22 @@ export default function DashboardPage() {
         </p>
       )}
 
-      {latestRouting?.metadata?.routing_graph && (
-        <Card>
-          <CardHeader>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <div>
             <CardTitle>Live routing</CardTitle>
             <p className="text-xs text-muted-foreground">
-              Internal path for the latest message — not shown to users in Slack
+              Internal path — not shown to users in Slack
             </p>
-          </CardHeader>
-          <CardContent className="pt-0">
-            <RoutingGraph graph={latestRouting.metadata.routing_graph} />
-          </CardContent>
-        </Card>
-      )}
+          </div>
+          <Link href="/routing" className="text-xs font-medium text-primary hover:underline">
+            Open full graph →
+          </Link>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <LiveRoutingPanel compact />
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">

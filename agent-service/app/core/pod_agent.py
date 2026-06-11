@@ -121,14 +121,14 @@ def handle_pod_message(
 
     if result is None:
         result = _handle_pod_message_legacy(
-        memory,
-        reasoning,
-        user_id=user_id,
-        message=message,
-        channel=channel,
-        thread_ref=thread_ref,
-        external_id=external_id,
-        emit=emit,
+            memory,
+            reasoning,
+            user_id=user_id,
+            message=message,
+            channel=channel,
+            thread_ref=thread_ref,
+            external_id=external_id,
+            emit=emit,
         )
 
     user = memory.get_user(user_id)
@@ -208,7 +208,18 @@ def _handle_pod_message_legacy(
             )
         )
 
+    from app.channels.routing_trace import get_routing_session
+
     intent = classify_intent(text, user)
+    routing = get_routing_session()
+    if routing:
+        routing.add_step(
+            phase="agent",
+            node="bob",
+            title="Intent classified",
+            detail=f"Keyword router: {intent}",
+            response={"intent": intent},
+        )
     trace = [
         f"{user['name']}'s Agent Pod received your message",
         f"Loaded private pod memory ({len(private_ctx)} record(s))",
@@ -221,6 +232,13 @@ def _handle_pod_message_legacy(
 
     if intent == "chat":
         trace.append("Handled locally in Agent Pod (no Company Brain write)")
+        if routing:
+            routing.add_step(
+                phase="agent",
+                node="bob",
+                title="Handled locally",
+                detail="No Company Brain delegation",
+            )
         pod_content = reasoning.pod_chat_reply(
             user_name=user["name"],
             user_message=text,
@@ -230,6 +248,13 @@ def _handle_pod_message_legacy(
     elif intent == "update":
         trace.append("Routing work update to Company Brain…")
         trace.append("Company Brain extracting structured signals…")
+        if routing:
+            routing.add_step(
+                phase="tool",
+                node="bob",
+                title="Delegating work update",
+                request={"text": text[:500]},
+            )
         result = ingest_update(
             memory,
             reasoning,
@@ -241,6 +266,23 @@ def _handle_pod_message_legacy(
         extraction = result.get("extraction")
         brain_result = result
         trace.append(f"Stored shared memory in MongoDB: {result.get('stored', {})}")
+        if routing:
+            ext = extraction or {}
+            routing.add_step(
+                phase="brain",
+                node="brain",
+                title="Extracted structured signals",
+                response={
+                    "summary": ext.get("summary", ""),
+                    "stored": result.get("stored"),
+                },
+            )
+            routing.add_step(
+                phase="memory",
+                node="memory",
+                title="Stored in company memory",
+                response=result.get("stored"),
+            )
 
         ext = extraction or {}
         remember_focus(
@@ -263,6 +305,13 @@ def _handle_pod_message_legacy(
     else:
         trace.append("Routing question to Company Brain…")
         trace.append("Company Brain querying MongoDB memory…")
+        if routing:
+            routing.add_step(
+                phase="tool",
+                node="bob",
+                title="Querying Company Brain",
+                request={"question": text[:500]},
+            )
         brain_answer = ask_company_brain(
             memory,
             reasoning,
@@ -272,6 +321,16 @@ def _handle_pod_message_legacy(
         )
         brain_result = brain_answer
         trace.append(f"Retrieved context from {len(brain_answer.get('sources', []))} source(s)")
+        if routing:
+            routing.add_step(
+                phase="brain",
+                node="brain",
+                title="Company Brain answered",
+                response={
+                    "answer": (brain_answer.get("answer") or "")[:400],
+                    "sources": len(brain_answer.get("sources", [])),
+                },
+            )
 
         pod_content = reasoning.pod_reply(
             user_name=user["name"],

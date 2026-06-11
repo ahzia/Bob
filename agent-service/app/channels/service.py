@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.channels.identity import resolve_user
+from app.channels.routing_trace import routing_session_scope
 from app.channels.types import InboundMessage, OutboundMessage
 from app.core.models import ActivityEvent
 from app.core.pod_agent import handle_pod_message
@@ -52,16 +53,29 @@ def handle_inbound(
             metadata={"error": "identity_missing", "channel_user_ref": msg.channel_user_ref},
         )
 
-    result = handle_pod_message(
+    with routing_session_scope(
         memory,
-        reasoning,
         user_id=user.user_id,
-        message=msg.text,
+        user_name=user.name,
         channel=msg.channel,
-        thread_ref=msg.thread_ref,
-        external_id=msg.external_id,
+        message=msg.text,
         emit=emit,
-    )
+    ) as session:
+        result = handle_pod_message(
+            memory,
+            reasoning,
+            user_id=user.user_id,
+            message=msg.text,
+            channel=msg.channel,
+            thread_ref=msg.thread_ref,
+            external_id=msg.external_id,
+            emit=emit,
+        )
+        try:
+            session.complete(result)
+        except Exception:
+            pass
+        trace_id = session.trace_id
     outbound = OutboundMessage(
         text=result["content"],
         thread_ref=msg.thread_ref,
@@ -73,6 +87,7 @@ def handle_inbound(
             "message_id": result.get("message_id"),
             "channel": msg.channel,
             "routing_graph": result["metadata"].get("routing_graph"),
+            "trace_id": trace_id,
         },
     )
 

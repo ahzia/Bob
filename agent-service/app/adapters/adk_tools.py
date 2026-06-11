@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.agent_memory import load_private_context, remember_conversation_turn, remember_focus, remember_interaction
-from app.core.brain import ask_company_brain
+from app.core.brain import ask_company_brain as brain_ask
 from app.core.models import ActivityEvent
 from app.core.pipeline import ingest_update
 from app.core.ports import EmitCallback, MemoryStore, ReasoningProvider
@@ -45,11 +45,43 @@ def get_pod_context() -> PodRunContext:
     return ctx
 
 
+def _trace_step(
+    *,
+    phase: str,
+    node: str,
+    title: str,
+    detail: str = "",
+    request: Any | None = None,
+    response: Any | None = None,
+    status: str = "done",
+) -> None:
+    from app.channels.routing_trace import get_routing_session
+
+    session = get_routing_session()
+    if session:
+        session.add_step(
+            phase=phase,
+            node=node,
+            title=title,
+            detail=detail,
+            status=status,
+            request=request,
+            response=response,
+        )
+
+
 def recall_private_memory() -> str:
     """Load this user's private pod memory (focus, last interaction, conversation summary)."""
     ctx = get_pod_context()
     ctx.tools_called.append("recall_private_memory")
     private = load_private_context(ctx.memory, ctx.user_id)
+    _trace_step(
+        phase="tool",
+        node="bob",
+        title="Recalled private context",
+        detail="Loaded focus, last interaction, conversation summary",
+        response={"keys": list(private.keys())},
+    )
     if ctx.emit:
         ctx.emit(
             ActivityEvent(
@@ -67,6 +99,13 @@ def share_work_update(update_text: str) -> str:
     ctx = get_pod_context()
     ctx.tools_called.append("share_work_update")
     ctx.routed_to = "company_brain"
+    _trace_step(
+        phase="tool",
+        node="bob",
+        title="Delegating work update",
+        detail="share_work_update → Company Brain",
+        request={"text": update_text.strip()[:500]},
+    )
     if ctx.emit:
         ctx.emit(
             ActivityEvent(
@@ -87,6 +126,24 @@ def share_work_update(update_text: str) -> str:
     ctx.brain_result = result
     ctx.extraction = result.get("extraction")
     ext = ctx.extraction or {}
+    _trace_step(
+        phase="brain",
+        node="brain",
+        title="Extracted structured signals",
+        detail="Tasks, blockers, dependencies from update",
+        response={
+            "summary": ext.get("summary", ""),
+            "tasks": [t.get("title") for t in ext.get("tasks", [])[:5]],
+            "blockers": [b.get("title") for b in ext.get("blockers", [])[:5]],
+        },
+    )
+    _trace_step(
+        phase="memory",
+        node="memory",
+        title="Stored in company memory",
+        detail="MongoDB upsert",
+        response=result.get("stored"),
+    )
     remember_focus(
         ctx.memory,
         ctx.user_id,
@@ -102,6 +159,13 @@ def ask_company_brain(question: str) -> str:
     ctx = get_pod_context()
     ctx.tools_called.append("ask_company_brain")
     ctx.routed_to = "company_brain"
+    _trace_step(
+        phase="tool",
+        node="bob",
+        title="Querying Company Brain",
+        detail="ask_company_brain",
+        request={"question": question.strip()[:500]},
+    )
     if ctx.emit:
         ctx.emit(
             ActivityEvent(
@@ -111,7 +175,7 @@ def ask_company_brain(question: str) -> str:
                 metadata={"tool": "ask_company_brain"},
             )
         )
-    answer = ask_company_brain(
+    answer = brain_ask(
         ctx.memory,
         ctx.reasoning,
         user_id=ctx.user_id,
@@ -120,6 +184,16 @@ def ask_company_brain(question: str) -> str:
     )
     ctx.brain_result = answer
     ctx.brain_answer = answer
+    _trace_step(
+        phase="brain",
+        node="brain",
+        title="Company Brain answered",
+        detail=f"{len(answer.get('sources', []))} source(s)",
+        response={
+            "answer": (answer.get("answer") or "")[:400],
+            "sources": answer.get("sources", [])[:5],
+        },
+    )
     return json.dumps(answer, default=str)
 
 
@@ -134,6 +208,13 @@ def list_my_open_tasks() -> str:
         for t in dashboard.get("tasks", [])
         if t.get("owner_name") == user_name and t.get("status") in ("todo", "in_progress", "blocked")
     ]
+    _trace_step(
+        phase="tool",
+        node="memory",
+        title="Listed open tasks",
+        detail=f"{len(tasks)} task(s) for {user_name}",
+        response={"tasks": [t.get("title") for t in tasks[:8]]},
+    )
     return json.dumps(tasks[:10], default=str)
 
 

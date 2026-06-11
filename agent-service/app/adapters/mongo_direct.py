@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from bson import ObjectId
-from pymongo import MongoClient
+from pymongo import MongoClient, ReturnDocument
 
 from app.core.models import ActivityEvent, ExtractionResult
 
@@ -42,6 +42,8 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 class MongoMemoryStore:
+    _slack_indexes_cleaned = False
+
     def __init__(self, uri: str):
         self._client = MongoClient(uri)
         self._db = self._client.get_default_database()
@@ -84,6 +86,9 @@ class MongoMemoryStore:
 
     def _channel_events(self):
         return self._db["channel_events"]
+
+    def _routing_traces(self):
+        return self._db["routing_traces"]
 
     def get_user(self, user_id: str) -> dict[str, Any] | None:
         doc = self._users().find_one({"_id": _oid(user_id)})
@@ -477,22 +482,107 @@ class MongoMemoryStore:
     def is_channel_event_processed(self, event_id: str) -> bool:
         return self._channel_events().find_one({"event_id": event_id}) is not None
 
-    def try_claim_slack_delivery(self, message_key: str, *, event_id: str | None = None) -> bool:
-        """Atomically claim a Slack message/event so retries do not double-reply."""
-        now = _now()
-        result = self._channel_events().update_one(
-            {"message_key": message_key},
-            {
-                "$setOnInsert": {
-                    "message_key": message_key,
-                    "event_id": event_id,
-                    "status": "processing",
-                    "created_at": now,
-                }
-            },
-            upsert=True,
+    def _clean_broken_slack_indexes(self) -> None:
+        """Drop unique message_key index if a prior deploy created it over legacy null rows."""
+        if MongoMemoryStore._slack_indexes_cleaned:
+            return
+        MongoMemoryStore._slack_indexes_cleaned = True
+        col = self._channel_events()
+        for index in col.list_indexes():
+            name = index.get("name", "")
+            key = index.get("key", {})
+            if name == "message_key_1" and key.get("message_key") == 1 and index.get("unique"):
+                col.drop_index(name)
+                break
+
+    def _find_slack_claim(self, message_key: str) -> dict[str, Any] | None:
+        col = self._channel_events()
+        doc = col.find_one({"_id": message_key})
+        if doc:
+            return doc
+        return col.find_one({"message_key": message_key})
+
+    def claim_slack_inbound(
+        self,
+        *,
+        event_id: str | None,
+        message_key: str,
+        content_fingerprint: str,
+        inbound_text: str,
+    ) -> str:
+        from app.channels.slack.dedup import (
+            CONTENT_DEDUP_SECONDS,
+            IN_FLIGHT_SECONDS,
+            SlackClaimDecision,
+            content_dedup_cutoff,
+            evaluate_slack_claim,
         )
-        return result.upserted_id is not None
+
+        now = _now()
+        col = self._channel_events()
+        self._clean_broken_slack_indexes()
+        stale_cutoff = now - timedelta(seconds=IN_FLIGHT_SECONDS)
+
+        existing_by_message = self._find_slack_claim(message_key)
+        existing_by_event = col.find_one({"event_id": event_id}) if event_id else None
+        recent_content = col.find_one(
+            {
+                "content_fingerprint": content_fingerprint,
+                "status": "ok",
+                "reply_posted": True,
+                "processed_at": {"$gte": content_dedup_cutoff(now, seconds=CONTENT_DEDUP_SECONDS)},
+            }
+        )
+
+        decision = evaluate_slack_claim(
+            existing_by_message,
+            existing_by_event,
+            recent_content,
+            message_key=message_key,
+            now=now,
+        )
+        if decision != SlackClaimDecision.CLAIMED:
+            return decision.value
+
+        claim_doc = {
+            "message_key": message_key,
+            "event_id": event_id,
+            "content_fingerprint": content_fingerprint,
+            "inbound_text": inbound_text,
+            "status": "processing",
+            "reply_posted": False,
+            "claimed_at": now,
+        }
+
+        before = col.find_one_and_update(
+            {"_id": message_key},
+            {"$setOnInsert": {**claim_doc, "created_at": now}},
+            upsert=True,
+            return_document=ReturnDocument.BEFORE,
+        )
+        if before is None:
+            return SlackClaimDecision.CLAIMED.value
+
+        status = before.get("status")
+        if status == "ok":
+            return SlackClaimDecision.SKIP_ALREADY_REPLIED.value
+        if status == "processing":
+            claimed_at = _ensure_utc(before.get("claimed_at") or before.get("created_at"))
+            if claimed_at and claimed_at >= stale_cutoff:
+                return SlackClaimDecision.SKIP_IN_FLIGHT.value
+
+        col.update_one({"_id": message_key}, {"$set": claim_doc})
+        return SlackClaimDecision.CLAIMED.value
+
+    def try_claim_slack_delivery(self, message_key: str, *, event_id: str | None = None) -> bool:
+        """Legacy slash-command dedup."""
+        decision = self.claim_slack_inbound(
+            event_id=event_id,
+            message_key=message_key,
+            content_fingerprint=message_key,
+            inbound_text="",
+        )
+        return decision == "claimed"
 
     def mark_channel_event_processed(
         self,
@@ -502,24 +592,45 @@ class MongoMemoryStore:
         external_id: str | None = None,
         message_key: str | None = None,
         status: str = "ok",
+        content_fingerprint: str | None = None,
+        inbound_text: str | None = None,
+        reply_text: str | None = None,
+        reply_posted: bool | None = None,
     ) -> None:
         now = _now()
-        query: dict[str, Any]
+        fields: dict[str, Any] = {
+            "event_id": event_id,
+            "channel": channel,
+            "external_id": external_id,
+            "message_key": message_key,
+            "status": status,
+            "processed_at": now,
+        }
+        if content_fingerprint is not None:
+            fields["content_fingerprint"] = content_fingerprint
+        if inbound_text is not None:
+            fields["inbound_text"] = inbound_text
+        if reply_text is not None:
+            fields["reply_text"] = reply_text
+        if reply_posted is not None:
+            fields["reply_posted"] = reply_posted
+
+        col = self._channel_events()
         if message_key:
-            query = {"message_key": message_key}
-        else:
-            query = {"event_id": event_id}
-        self._channel_events().update_one(
-            query,
-            {
-                "$set": {
-                    "event_id": event_id,
-                    "channel": channel,
-                    "external_id": external_id,
-                    "message_key": message_key,
-                    "status": status,
-                    "processed_at": now,
+            col.update_one(
+                {"_id": message_key},
+                {
+                    "$set": fields,
+                    "$setOnInsert": {"created_at": now},
                 },
+                upsert=True,
+            )
+            return
+
+        col.update_one(
+            {"event_id": event_id},
+            {
+                "$set": fields,
                 "$setOnInsert": {"created_at": now},
             },
             upsert=True,
@@ -579,6 +690,22 @@ class MongoMemoryStore:
             self._findings().insert_one({**f, "status": "open", "created_at": now})
             count += 1
         return count
+
+    def upsert_routing_trace(self, trace: dict[str, Any]) -> None:
+        trace_id = trace["id"]
+        self._routing_traces().replace_one(
+            {"_id": trace_id},
+            {**trace, "_id": trace_id},
+            upsert=True,
+        )
+
+    def get_routing_trace(self, trace_id: str) -> dict[str, Any] | None:
+        doc = self._routing_traces().find_one({"_id": trace_id})
+        return _serialize(doc) if doc else None
+
+    def list_routing_traces(self, limit: int = 10) -> list[dict[str, Any]]:
+        cursor = self._routing_traces().find().sort("updated_at", -1).limit(limit)
+        return [_serialize(d) for d in cursor]
 
     def detect_blocker_issues(self, since_hours: int = 48) -> list[dict[str, Any]]:
         cutoff = _now() - timedelta(hours=since_hours)
