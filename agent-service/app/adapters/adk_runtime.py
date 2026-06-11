@@ -183,6 +183,18 @@ def run_pod_agent(
         "Agent deciding which tools to call…",
     ]
 
+    from app.channels.routing_trace import get_routing_session
+
+    session = get_routing_session()
+    if session:
+        session.add_step(
+            phase="agent",
+            node="bob",
+            title="ADK agent reasoning",
+            detail=f"Model {settings.gemini_flash_model} — selecting tools",
+            status="active",
+        )
+
     try:
         pod_content, events = asyncio.run(_run_async(user, text, ctx))
     except Exception as exc:

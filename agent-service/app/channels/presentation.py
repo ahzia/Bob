@@ -75,6 +75,9 @@ def finalize_pod_result(
         channel=channel,
         intent=intent,
     )
+    from app.channels.routing_trace import get_routing_session
+
+    session = get_routing_session()
     graph = build_routing_graph(
         user_name=user_name,
         channel=channel,
@@ -82,6 +85,7 @@ def finalize_pod_result(
         routed_to=routed_to,
         intent=intent,
         message_id=result.get("message_id"),
+        routing_steps=session.steps if session else None,
     )
 
     metadata["internal_draft"] = draft

@@ -1,0 +1,95 @@
+=== BOB MongoDB MCP Diagnostics ===
+
+Python: 3.14.4 (main, Apr  7 2026, 13:13:20) [Clang 17.0.0 (clang-1700.6.4.2)]
+node: /opt/homebrew/bin/node
+npx: /opt/homebrew/bin/npx
+node -v: v24.3.0
+npx -v: 11.4.2
+
+MONGODB_URI set: True
+USE_MCP: true
+MDB_MCP_CONNECTION_STRING in env: False
+
+--- Direct PyMongo ping ---
+OK: Atlas reachable, database=bob, users=3
+
+--- MCP client ping ---
+check_mcp_connection: status='disconnected' error=''
+FAIL: RuntimeError: 
+  + Exception Group Traceback (most recent call last):
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 92, in _run_isolated
+  |     return future.result(timeout=timeout)
+  |            ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/concurrent/futures/_base.py", line 450, in result
+  |     return self.__get_result()
+  |            ~~~~~~~~~~~~~~~~~^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/concurrent/futures/_base.py", line 395, in __get_result
+  |     raise self._exception
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+  |     result = ctx.run(self.task)
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+  |     return fn(*args, **kwargs)
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 87, in _worker
+  |     return asyncio.run(coro)
+  |            ~~~~~~~~~~~^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/asyncio/runners.py", line 204, in run
+  |     return runner.run(main)
+  |            ~~~~~~~~~~^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/asyncio/runners.py", line 127, in run
+  |     return self._loop.run_until_complete(task)
+  |            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/asyncio/base_events.py", line 719, in run_until_complete
+  |     return future.result()
+  |            ~~~~~~~~~~~~~^^
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 120, in _call
+  |     return await asyncio.wait_for(_session(), timeout=_MCP_TIMEOUT_S)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/asyncio/tasks.py", line 488, in wait_for
+  |     return await fut
+  |            ^^^^^^^^^
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 114, in _session
+  |     async with stdio_client(_server_params()) as (read, write):
+  |                ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  |   File "/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/lib/python3.14/contextlib.py", line 221, in __aexit__
+  |     await anext(self.gen)
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/.venv/lib/python3.14/site-packages/mcp/client/stdio/__init__.py", line 183, in stdio_client
+  |     anyio.create_task_group() as tg,
+  |     ~~~~~~~~~~~~~~~~~~~~~~~^^
+  |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/.venv/lib/python3.14/site-packages/anyio/_backends/_asyncio.py", line 799, in __aexit__
+  |     raise BaseExceptionGroup(
+  |         "unhandled errors in a TaskGroup", self._exceptions
+  |     ) from None
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/.venv/lib/python3.14/site-packages/mcp/client/stdio/__init__.py", line 162, in stdout_reader
+    |     await read_stream_writer.send(session_message)
+    |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/.venv/lib/python3.14/site-packages/anyio/streams/memory.py", line 249, in send
+    |     self.send_nowait(item)
+    |     ~~~~~~~~~~~~~~~~^^^^^^
+    |   File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/.venv/lib/python3.14/site-packages/anyio/streams/memory.py", line 220, in send_nowait
+    |     raise BrokenResourceError
+    | anyio.BrokenResourceError
+    +------------------------------------
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/scripts/mcp_diag.py", line 71, in main
+    ping = client.ping()
+  File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 127, in ping
+    docs = self.find("users", {}, limit=3, timeout=_MCP_WARMUP_TIMEOUT_S)
+  File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 139, in find
+    out = self._run(
+        "find",
+    ...<6 lines>...
+        timeout=timeout,
+    )
+  File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 123, in _run
+    return _run_isolated(self._call(tool, arguments), timeout=timeout)
+  File "/Users/ahzia/kick-start/BOB/rapid-agent-hackthon/agent-service/app/adapters/mongo_mcp.py", line 100, in _run_isolated
+    raise RuntimeError(_mcp_last_error) from exc
+RuntimeError
+
+
+RESULT: MCP NOT WORKING

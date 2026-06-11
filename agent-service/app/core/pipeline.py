@@ -1,5 +1,7 @@
 from typing import Any
 
+from app.config import settings
+from app.core.mcp_bridge import mcp_enabled, trace_mongodb_access, write_agent_operation_via_mcp
 from app.core.models import ActivityEvent, ExtractionResult
 from app.core.ports import EmitCallback, MemoryStore, ReasoningProvider
 
@@ -58,6 +60,15 @@ def ingest_update(
         )
 
     stored = memory.save_extraction(update_id, user_id, None, extraction, raw_text=text)
+    trace_mongodb_access(
+        operation="write",
+        transport="direct",
+        tool="pymongo",
+        detail="Extracted tasks, blockers, graph edges",
+        collections=["tasks", "blockers", "dependencies", "company_graph", "work_updates"],
+        request={"update_id": update_id},
+        response=stored,
+    )
 
     if emit and stored.get("blockers", 0):
         emit(
@@ -67,6 +78,19 @@ def ingest_update(
                 actor="Company Brain",
                 metadata={"update_id": update_id},
             )
+        )
+
+    if settings.use_mcp and mcp_enabled():
+        write_agent_operation_via_mcp(
+            {
+                "operation": "work_update_ingested",
+                "update_id": update_id,
+                "user_id": user_id,
+                "channel": channel,
+                "summary": extraction.summary,
+                "stored": stored,
+            },
+            emit=emit,
         )
 
     return {

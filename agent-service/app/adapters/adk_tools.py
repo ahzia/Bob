@@ -137,13 +137,6 @@ def share_work_update(update_text: str) -> str:
             "blockers": [b.get("title") for b in ext.get("blockers", [])[:5]],
         },
     )
-    _trace_step(
-        phase="memory",
-        node="memory",
-        title="Stored in company memory",
-        detail="MongoDB upsert",
-        response=result.get("stored"),
-    )
     remember_focus(
         ctx.memory,
         ctx.user_id,
@@ -208,11 +201,14 @@ def list_my_open_tasks() -> str:
         for t in dashboard.get("tasks", [])
         if t.get("owner_name") == user_name and t.get("status") in ("todo", "in_progress", "blocked")
     ]
-    _trace_step(
-        phase="tool",
-        node="memory",
-        title="Listed open tasks",
-        detail=f"{len(tasks)} task(s) for {user_name}",
+    from app.core.mcp_bridge import trace_mongodb_access
+
+    trace_mongodb_access(
+        operation="read",
+        transport="direct",
+        tool="pymongo",
+        detail=f"Open tasks for {user_name}",
+        collections=["tasks"],
         response={"tasks": [t.get("title") for t in tasks[:8]]},
     )
     return json.dumps(tasks[:10], default=str)

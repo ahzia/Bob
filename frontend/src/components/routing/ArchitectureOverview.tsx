@@ -170,8 +170,32 @@ export function ArchitectureOverview() {
             <FlowArrow />
 
             <Node
+              title="MongoDB MCP Server"
+              subtitle="Partner tool bridge — find · insert-many · count (stdio)"
+              className="mx-auto max-w-lg border-sky-500/40 bg-sky-500/10"
+            >
+              <p className="mt-2 text-center text-[11px] text-muted-foreground">
+                Company Brain reads context via <strong className="text-foreground">MCP find</strong>.
+                Work updates also log an <strong className="text-foreground">insert-many</strong> audit row.
+                Transactional writes use PyMongo direct (reliable fallback).
+              </p>
+              <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                {["find", "insert-many", "count"].map((t) => (
+                  <span
+                    key={t}
+                    className="rounded-md bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-800 dark:text-sky-200"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            </Node>
+
+            <FlowArrow />
+
+            <Node
               title="MongoDB Atlas"
-              subtitle="Company memory store"
+              subtitle="Company memory store · PyMongo direct + MCP paths"
               className="border-emerald-500/40 bg-emerald-500/10"
             >
               <ul className="mt-2 flex flex-wrap justify-center gap-1.5">
@@ -218,11 +242,15 @@ export function ArchitectureOverview() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Live observability</CardTitle>
+            <CardTitle className="text-sm">MongoDB access paths</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Optional routing traces (<code className="font-mono">ROUTING_LIVE_ENABLED</code>) are
-            fire-and-forget — they never block or slow replies.
+            The <strong className="text-foreground">Live</strong> tab labels each step{" "}
+            <span className="rounded bg-sky-500/15 px-1 text-sky-700 dark:text-sky-300">MCP</span> or{" "}
+            <span className="rounded bg-emerald-500/15 px-1 text-emerald-700 dark:text-emerald-300">
+              Direct
+            </span>
+            . When MCP is used, the graph shows Brain → MCP → Atlas.
           </CardContent>
         </Card>
       </div>

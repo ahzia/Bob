@@ -159,8 +159,8 @@ class RoutingSession:
         self.add_step(
             phase="agent",
             node="bob",
-            title="BOB agent engaged",
-            detail="Personal agent (ADK) evaluating message",
+            title=f"Routing to {self.user_name}'s personal agent",
+            detail="BOB (Google ADK) evaluating message and choosing tools",
             status="active",
         )
 
@@ -235,7 +235,12 @@ class RoutingSession:
 
     def _persist(self) -> None:
         try:
-            self.memory.upsert_routing_trace(self.to_dict())
+            payload = self.to_dict()
+            self.memory.upsert_routing_trace(payload)
+            if settings.routing_live_enabled:
+                from app.channels.routing_broadcast import notify_trace_update
+
+                notify_trace_update(payload)
         except Exception:
             # Routing trace is observability-only — never block user replies.
             pass

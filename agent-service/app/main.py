@@ -1,7 +1,11 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.channels.service import handle_inbound
@@ -13,9 +17,19 @@ from app.core.pipeline import ingest_update
 from app.core.workers.blocker_monitor import run_blocker_monitor
 from app.core.demo_replay import get_replay_status, start_demo_replay
 from app.adapters.mongo_mcp import check_mcp_connection
-from app.services import emit_activity, get_memory, get_reasoning, mcp_status
+from app.services import emit_activity, get_memory, get_reasoning, mongodb_track_status, mcp_status
 
-app = FastAPI(title="BOB Agent Service", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if settings.use_mcp and settings.mongodb_uri:
+        try:
+            await asyncio.to_thread(check_mcp_connection, force=True)
+        except Exception:
+            pass
+    yield
+
+
+app = FastAPI(title="BOB Agent Service", version="0.1.0", lifespan=lifespan)
 app.include_router(slack_router)
 
 app.add_middleware(
@@ -56,6 +70,14 @@ class WorkerScope(BaseModel):
 
 class WorkerRequest(BaseModel):
     scope: WorkerScope = Field(default_factory=WorkerScope)
+
+
+@app.get("/api/mongodb/status")
+def mongodb_status(refresh_mcp: bool = False) -> dict[str, Any]:
+    """MongoDB track demo endpoint — Atlas collections + MCP connection for judges."""
+    if refresh_mcp:
+        check_mcp_connection(force=True)
+    return mongodb_track_status()
 
 
 @app.get("/health")
@@ -162,6 +184,44 @@ def activity(limit: int = 50) -> dict[str, Any]:
 @app.get("/api/routing/config")
 def routing_config() -> dict[str, Any]:
     return {"enabled": settings.routing_live_enabled}
+
+
+@app.get("/api/routing/stream")
+async def routing_stream(since: str | None = None) -> StreamingResponse:
+    """SSE stream of routing trace updates — one event per step persist."""
+
+    async def event_generator():
+        if not settings.routing_live_enabled:
+            yield "event: disabled\ndata: {}\n\n"
+            return
+
+        from app.channels.routing_broadcast import subscribe, trace_event_payload, unsubscribe
+
+        q = subscribe()
+        try:
+            yield "event: connected\ndata: {}\n\n"
+            while True:
+                await asyncio.sleep(0.12)
+                while True:
+                    try:
+                        trace = q.get_nowait()
+                    except Exception:
+                        break
+                    if since and trace.get("started_at", "") < since:
+                        continue
+                    yield f"event: trace\ndata: {trace_event_payload(trace)}\n\n"
+        finally:
+            unsubscribe(q)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.get("/api/routing/traces")

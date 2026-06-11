@@ -39,6 +39,9 @@ COLLECTIONS = [
     "findings",
     "activity",
     "pod_conversations",
+    "agent_operations",
+    "routing_traces",
+    "channel_events",
 ]
 
 for name in COLLECTIONS:

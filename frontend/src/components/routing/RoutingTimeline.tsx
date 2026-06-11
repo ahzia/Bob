@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import type { RoutingStep } from "@/lib/api";
 
@@ -9,11 +9,30 @@ const PHASE_STYLES: Record<string, string> = {
   agent: "bg-accent text-accent-foreground",
   tool: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300",
   brain: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  mcp: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
   memory: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   polish: "bg-violet-500/10 text-violet-700 dark:text-violet-300",
   outbound: "bg-primary/10 text-primary",
   error: "bg-destructive text-destructive-foreground",
 };
+
+function transportBadge(step: RoutingStep) {
+  const resp = step.response as Record<string, unknown> | undefined;
+  const transport = resp?.transport as string | undefined;
+  if (!transport) return null;
+  const isMcp = transport === "mcp";
+  return (
+    <span
+      className={
+        isMcp
+          ? "rounded bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-sky-700 dark:text-sky-300"
+          : "rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-emerald-700 dark:text-emerald-300"
+      }
+    >
+      {isMcp ? "MCP" : "Direct"}
+    </span>
+  );
+}
 
 function formatTime(iso: string) {
   try {
@@ -44,22 +63,26 @@ function JsonBlock({ label, data }: { label: string; data: unknown }) {
 function StepRow({
   step,
   isLatest,
-  style,
+  isNew,
 }: {
   step: RoutingStep;
   isLatest: boolean;
-  style?: React.CSSProperties;
+  isNew: boolean;
 }) {
-  const [open, setOpen] = useState(isLatest);
+  const [open, setOpen] = useState(isLatest && step.status === "active");
   const hasLogs = step.request != null || step.response != null;
+
+  useEffect(() => {
+    if (isLatest && step.status === "active") setOpen(true);
+  }, [isLatest, step.status]);
 
   return (
     <li
       className={cn(
-        "routing-step-enter relative pl-8",
+        isNew && "routing-step-enter",
+        "relative pl-8",
         step.status === "active" && "routing-step-active"
       )}
-      style={style}
     >
       <span
         className={cn(
@@ -91,6 +114,7 @@ function StepRow({
               >
                 {step.phase}
               </span>
+              {transportBadge(step)}
               <span className="text-[10px] tabular-nums text-muted-foreground">
                 {formatTime(step.at)}
               </span>
@@ -129,10 +153,12 @@ export function RoutingTimeline({
   steps: RoutingStep[];
   animateNew?: boolean;
 }) {
+  const seenRef = useRef<Set<string>>(new Set());
+
   if (!steps.length) {
     return (
-      <p className="py-8 text-center text-sm text-muted-foreground">
-        Send a message to BOB to see the routing timeline.
+      <p className="py-4 text-center text-sm text-muted-foreground">
+        Steps will appear here as routing progresses…
       </p>
     );
   }
@@ -141,14 +167,18 @@ export function RoutingTimeline({
 
   return (
     <ol className="relative space-y-4 border-l-2 border-primary/20 pl-4">
-      {steps.map((step, i) => (
-        <StepRow
-          key={step.id}
-          step={step}
-          isLatest={step.id === latestId}
-          style={animateNew ? { animationDelay: `${i * 0.06}s` } : undefined}
-        />
-      ))}
+      {steps.map((step) => {
+        const isNew = animateNew && !seenRef.current.has(step.id);
+        if (animateNew) seenRef.current.add(step.id);
+        return (
+          <StepRow
+            key={step.id}
+            step={step}
+            isLatest={step.id === latestId}
+            isNew={isNew}
+          />
+        );
+      })}
     </ol>
   );
 }

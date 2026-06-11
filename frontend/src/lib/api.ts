@@ -117,12 +117,22 @@ export async function getDemoReplayStatus() {
   return request<DemoReplayStatus>("/api/demo/replay/status");
 }
 
+export type MemoryAccessSummary = {
+  mcp_reads?: number;
+  mcp_writes?: number;
+  direct_reads?: number;
+  direct_writes?: number;
+  used_mcp?: boolean;
+  used_direct?: boolean;
+};
+
 export type RoutingGraphData = {
   nodes: { id: string; label: string; type: string }[];
   edges: { from: string; to: string; label: string; active?: boolean }[];
   steps?: string[];
   channel?: string;
   intent?: string;
+  memory_access?: MemoryAccessSummary;
 };
 
 export type RoutingStep = {

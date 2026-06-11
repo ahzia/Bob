@@ -13,6 +13,8 @@ import {
   getRoutingTracesSince,
   type RoutingTrace,
 } from "@/lib/api";
+import { liveGraphFromTrace } from "@/lib/liveGraph";
+import { connectRoutingStream } from "@/lib/routingStream";
 import { cn } from "@/lib/cn";
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -39,6 +41,17 @@ function statusBadge(status: RoutingTrace["status"]) {
   return <Badge variant="success">Complete</Badge>;
 }
 
+function mergeTrace(list: RoutingTrace[], incoming: RoutingTrace): RoutingTrace[] {
+  const idx = list.findIndex((t) => t.id === incoming.id);
+  if (idx === -1) return [incoming, ...list];
+  const existing = list[idx];
+  const merged =
+    incoming.steps.length >= existing.steps.length ? incoming : existing;
+  const next = [...list];
+  next[idx] = merged;
+  return next;
+}
+
 export function RealtimeRoutingWatch() {
   const pageVisible = usePageVisible();
   const watchSince = useRef(new Date().toISOString());
@@ -46,12 +59,54 @@ export function RealtimeRoutingWatch() {
   const [active, setActive] = useState<RoutingTrace | null>(null);
   const [sessionTraces, setSessionTraces] = useState<RoutingTrace[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [streamConnected, setStreamConnected] = useState(false);
+  const selectedIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  const applyTrace = useCallback((trace: RoutingTrace) => {
+    setSessionTraces((prev) => mergeTrace(prev, trace));
+    const sid = selectedIdRef.current;
+    if (!sid) {
+      selectedIdRef.current = trace.id;
+      setSelectedId(trace.id);
+      setActive(trace);
+      return;
+    }
+    if (sid === trace.id) {
+      setActive(trace);
+    }
+  }, []);
+
   useEffect(() => {
     getRoutingConfig()
       .then((c) => setEnabled(c.enabled))
       .catch(() => setEnabled(false));
   }, []);
 
+  // SSE — push on every backend step
+  useEffect(() => {
+    if (!enabled || !pageVisible) return;
+
+    setStreamConnected(true);
+    const close = connectRoutingStream(
+      watchSince.current,
+      (trace) => {
+        applyTrace(trace);
+        setStreamConnected(true);
+      },
+      () => setStreamConnected(false)
+    );
+
+    return () => {
+      close();
+      setStreamConnected(false);
+    };
+  }, [enabled, pageVisible, applyTrace]);
+
+  // Poll fallback (200ms while running, 800ms while listening)
   const poll = useCallback(async () => {
     if (!enabled) return;
     try {
@@ -61,36 +116,29 @@ export function RealtimeRoutingWatch() {
       setSessionTraces(list.traces);
 
       const focusId =
-        selectedId ??
+        selectedIdRef.current ??
         list.traces.find((t) => t.status === "running")?.id ??
         list.traces[0]?.id;
 
       if (!focusId) return;
 
-      const cached = list.traces.find((t) => t.id === focusId);
-      let trace = cached;
-
-      if (!trace || trace.status === "running") {
-        const detail = await getRoutingTrace(focusId).catch(() => null);
-        trace = detail?.trace ?? trace;
-      }
-
-      if (trace) {
-        if (!selectedId) setSelectedId(trace.id);
-        setActive(trace);
-      }
+      const detail = await getRoutingTrace(focusId).catch(() => null);
+      const trace = detail?.trace ?? list.traces.find((t) => t.id === focusId);
+      if (trace) applyTrace(trace);
     } catch {
-      // Observability errors must not surface loudly — keep listening
+      /* observability only */
     }
-  }, [enabled, selectedId]);
+  }, [enabled, applyTrace]);
 
   useEffect(() => {
     if (!enabled || !pageVisible) return;
     poll();
-    const ms = active?.status === "running" ? 450 : 1500;
+    const ms = active?.status === "running" ? 200 : streamConnected ? 800 : 300;
     const id = setInterval(poll, ms);
     return () => clearInterval(id);
-  }, [enabled, pageVisible, poll, active?.status]);
+  }, [enabled, pageVisible, poll, active?.status, streamConnected]);
+
+  const liveGraph = active ? liveGraphFromTrace(active) : null;
 
   if (enabled === null) {
     return (
@@ -128,12 +176,17 @@ export function RealtimeRoutingWatch() {
           />
           <span className="text-sm text-foreground">
             {pageVisible
-              ? "Listening for new messages since you opened this tab"
+              ? streamConnected
+                ? "Live stream connected — steps appear as they happen"
+                : "Listening (poll fallback)…"
               : "Paused (tab in background)"}
           </span>
         </div>
         <p className="text-[11px] tabular-nums text-muted-foreground">
           Watch started {new Date(watchSince.current).toLocaleTimeString()}
+          {active?.status === "running" && active.steps.length > 0 && (
+            <span className="ml-2 text-primary">· step {active.steps.length}</span>
+          )}
         </p>
       </div>
 
@@ -178,7 +231,7 @@ export function RealtimeRoutingWatch() {
                 </div>
                 <p className="mt-0.5 truncate text-[11px]">{t.message}</p>
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
-                  {channelLabel(t.channel)}
+                  {channelLabel(t.channel)} · {t.steps.length} step{t.steps.length !== 1 ? "s" : ""}
                 </p>
               </button>
             ))}
@@ -200,7 +253,7 @@ export function RealtimeRoutingWatch() {
                   {statusBadge(active.status)}
                 </CardHeader>
                 <CardContent>
-                  <RoutingFlowViz trace={active} graph={active.graph} />
+                  <RoutingFlowViz trace={active} graph={liveGraph} />
                 </CardContent>
               </Card>
 
@@ -208,7 +261,7 @@ export function RealtimeRoutingWatch() {
                 <CardHeader className="pb-2">
                   <CardTitle className="text-sm">Steps</CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    Updates in real time · expand for request/response logs
+                    Each step appears as BOB processes the message
                   </p>
                 </CardHeader>
                 <CardContent>
@@ -235,8 +288,8 @@ export function RealtimeRoutingWatch() {
                 </div>
                 <p className="text-sm font-medium text-foreground">Waiting for a new message</p>
                 <p className="mt-2 max-w-sm text-xs text-muted-foreground">
-                  This tab only shows traffic that arrives after you opened it. Send a message on
-                  Slack or the web — the graph will appear here automatically.
+                  Open this tab, then send from Slack or web. You&apos;ll see each step live — message
+                  received → personal agent → Company Brain → MongoDB → reply.
                 </p>
                 <Link
                   href="/pod"

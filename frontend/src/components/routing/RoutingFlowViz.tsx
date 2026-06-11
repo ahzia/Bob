@@ -3,19 +3,22 @@
 import { useMemo } from "react";
 import { cn } from "@/lib/cn";
 import type { RoutingGraphData, RoutingTrace } from "@/lib/api";
+import { graphMemoryAccess, memoryAccessFromSteps, transportLabel } from "@/lib/memoryAccess";
 
 const NODE_LAYOUT: Record<string, { x: number; y: number }> = {
-  user: { x: 56, y: 120 },
-  bob: { x: 200, y: 120 },
-  brain: { x: 344, y: 72 },
-  memory: { x: 344, y: 168 },
+  user: { x: 48, y: 120 },
+  bob: { x: 148, y: 120 },
+  brain: { x: 248, y: 64 },
+  mcp: { x: 248, y: 120 },
+  memory: { x: 248, y: 176 },
 };
 
 const NODE_META: Record<string, { label: string; color: string; ring: string }> = {
   user: { label: "You", color: "fill-primary/15 stroke-primary", ring: "stroke-primary" },
   bob: { label: "BOB", color: "fill-accent stroke-accent-foreground/40", ring: "stroke-accent-foreground" },
   brain: { label: "Brain", color: "fill-amber-500/15 stroke-amber-500", ring: "stroke-amber-500" },
-  memory: { label: "Memory", color: "fill-emerald-500/15 stroke-emerald-500", ring: "stroke-emerald-500" },
+  mcp: { label: "MCP", color: "fill-sky-500/15 stroke-sky-500", ring: "stroke-sky-500" },
+  memory: { label: "Atlas", color: "fill-emerald-500/15 stroke-emerald-500", ring: "stroke-emerald-500" },
 };
 
 function edgePath(from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -29,9 +32,15 @@ type Props = {
 };
 
 export function RoutingFlowViz({ trace, graph }: Props) {
-  const edges = graph?.edges ?? [
-    { from: "user", to: "bob", label: trace.channel, active: true },
-  ];
+  const access = useMemo(
+    () => graphMemoryAccess(graph) ?? memoryAccessFromSteps(trace.steps),
+    [graph, trace.steps]
+  );
+
+  const edges =
+    graph?.edges?.length
+      ? graph.edges
+      : [{ from: "user", to: "bob", label: trace.channel, active: trace.active_node === "bob" }];
 
   const visibleNodes = useMemo(() => {
     const ids = new Set<string>(["user", "bob"]);
@@ -47,9 +56,25 @@ export function RoutingFlowViz({ trace, graph }: Props) {
 
   return (
     <div className="relative overflow-hidden rounded-xl border border-border bg-card/60 p-4">
+      {(access.used_mcp || access.used_direct) && (
+        <div className="mb-3 flex flex-wrap justify-center gap-2">
+          {access.used_mcp && (
+            <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+              MongoDB MCP
+            </span>
+          )}
+          {access.used_direct && (
+            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+              PyMongo direct
+            </span>
+          )}
+          <span className="text-[10px] text-muted-foreground">{transportLabel(access)}</span>
+        </div>
+      )}
+
       <svg
-        viewBox="0 0 400 240"
-        className="mx-auto h-auto w-full max-w-lg"
+        viewBox="0 0 320 240"
+        className="mx-auto h-auto w-full max-w-md"
         role="img"
         aria-label="Message routing flow diagram"
       >
@@ -76,7 +101,10 @@ export function RoutingFlowViz({ trace, graph }: Props) {
                 fill="none"
                 className={cn(
                   "transition-all duration-500",
-                  isActive ? "stroke-primary/70" : "stroke-border"
+                  edge.to === "mcp" && isActive ? "stroke-sky-500/80" : "",
+                  edge.from === "mcp" && isActive ? "stroke-sky-500/60" : "",
+                  isActive && edge.to !== "mcp" && edge.from !== "mcp" ? "stroke-primary/70" : "",
+                  !isActive ? "stroke-border" : ""
                 )}
                 strokeWidth={isActive ? 2.5 : 1.5}
                 strokeDasharray={isActive && trace.status === "running" ? "6 4" : undefined}
@@ -91,7 +119,7 @@ export function RoutingFlowViz({ trace, graph }: Props) {
                 x={(from.x + to.x) / 2}
                 y={(from.y + to.y) / 2 - 8}
                 textAnchor="middle"
-                className="fill-muted-foreground text-[9px] font-medium"
+                className="fill-muted-foreground text-[8px] font-medium"
               >
                 {edge.label}
               </text>
@@ -105,7 +133,9 @@ export function RoutingFlowViz({ trace, graph }: Props) {
           const isActive = activeNode === id;
           const isDone = trace.steps.some((s) => s.node === id && s.status === "done");
           const label =
-            id === "user" ? trace.user_name.split(" ")[0] : graph?.nodes.find((n) => n.id === id)?.label ?? meta.label;
+            id === "user"
+              ? trace.user_name.split(" ")[0]
+              : graph?.nodes.find((n) => n.id === id)?.label ?? meta.label;
 
           return (
             <g key={id} transform={`translate(${pos.x}, ${pos.y})`}>
@@ -130,7 +160,7 @@ export function RoutingFlowViz({ trace, graph }: Props) {
               <text
                 textAnchor="middle"
                 dominantBaseline="middle"
-                className="fill-foreground text-[11px] font-semibold"
+                className="fill-foreground text-[10px] font-semibold"
               >
                 {label.length > 10 ? `${label.slice(0, 9)}…` : label}
               </text>

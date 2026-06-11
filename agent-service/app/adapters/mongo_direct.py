@@ -451,6 +451,15 @@ class MongoMemoryStore:
             for a in self._activity().find().sort("created_at", -1).limit(limit)
         ]
 
+    def collection_counts(self, names: list[str]) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for name in names:
+            try:
+                counts[name] = self._db[name].estimated_document_count()
+            except Exception:
+                counts[name] = -1
+        return counts
+
     def save_pod_message(
         self,
         user_id: str,
